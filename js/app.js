@@ -481,6 +481,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         window.localFilesScanInProgress = true;
 
         try {
+            const { isAndroidNative } = await import('./native-shell.ts');
+            if (isAndroidNative()) {
+                const { androidMusicFolderSelected, scanAndroidMusicFolder } = await import(
+                    './android-local-music.ts'
+                );
+                if (!(await androidMusicFolderSelected())) return;
+                const scanned = await scanAndroidMusicFolder();
+                window.localFilesCache = scanned.sort((a, b) =>
+                    (a.artist?.name || '').localeCompare(b.artist?.name || '')
+                );
+                UIRenderer.instance.renderLocalFiles(document.getElementById('library-local-container'));
+                return window.localFilesCache;
+            }
+
             const handle = await db.getSetting('local_folder_handle');
             if (!handle) return;
 
@@ -2353,6 +2367,36 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (e.target.closest('#select-local-folder-btn') || e.target.closest('#change-local-folder-btn')) {
             const isChange = e.target.closest('#change-local-folder-btn') !== null;
             try {
+                const { isAndroidNative } = await import('./native-shell.ts');
+                if (isAndroidNative()) {
+                    const { pickAndroidMusicFolder, scanAndroidMusicFolder } = await import(
+                        './android-local-music.ts'
+                    );
+                    const btn = document.getElementById('select-local-folder-btn');
+                    const btnText = document.getElementById('select-local-folder-text');
+                    if (btn) {
+                        if (btnText) btnText.textContent = 'Opening…';
+                        else btn.textContent = 'Opening…';
+                        btn.disabled = true;
+                    }
+                    const uri = await pickAndroidMusicFolder();
+                    if (!uri) {
+                        throw Object.assign(new Error('cancelled'), { name: 'AbortError' });
+                    }
+                    if (btnText) btnText.textContent = 'Scanning...';
+                    else if (btn) btn.textContent = 'Scanning...';
+                    window.localFilesCache = await scanAndroidMusicFolder();
+                    window.localFilesCache.sort((a, b) =>
+                        (a.artist?.name || '').localeCompare(b.artist?.name || '')
+                    );
+                    UIRenderer.instance.renderLibraryPage();
+                    if (btn) {
+                        btn.disabled = false;
+                        if (btnText) btnText.textContent = isChange ? 'Change Folder' : 'Select Music Folder';
+                    }
+                    return;
+                }
+
                 const handle = await window.showDirectoryPicker({
                     id: 'music-folder',
                     mode: 'read',

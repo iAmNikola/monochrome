@@ -16,12 +16,22 @@
     <body>
         <div id="w"></div>
         <script>
-            const PARENTS = ['tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost'];
+            const PARENTS = [
+                'tauri://localhost',
+                'http://tauri.localhost',
+                'https://tauri.localhost',
+                'https://localhost',
+                'http://localhost',
+                'capacitor://localhost',
+            ];
             const send = (msg) => {
                 if (window.parent === window) return;
                 const data = { type: 'monochrome-challenge', ...msg };
                 const embedder = location.ancestorOrigins?.[0];
-                if (embedder && PARENTS.includes(embedder)) return window.parent.postMessage(data, '*');
+                if (!embedder || PARENTS.includes(embedder) || embedder.startsWith('https://localhost')) {
+                    window.parent.postMessage(data, '*');
+                    return;
+                }
                 for (const o of PARENTS) {
                     try {
                         window.parent.postMessage(data, o);

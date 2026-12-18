@@ -1221,8 +1221,8 @@ export class Player {
                 }
                 const played = await this.safePlay(activeElement);
                 if (!played) return;
-            } else if (track.isLocal && track.file) {
-                streamUrl = URL.createObjectURL(track.file);
+            } else if (track.isLocal && (track.file || track.audioUrl)) {
+                streamUrl = track.file ? URL.createObjectURL(track.file) : track.audioUrl;
                 if (this.playbackSequence !== currentSequence) return;
 
                 this.currentRgValues = null; // No replaygain for local files yet

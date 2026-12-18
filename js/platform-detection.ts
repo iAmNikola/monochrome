@@ -33,6 +33,16 @@ export const isWebKitGtk =
     lowerCaseOriginalUserAgent.includes('linux');
 
 export function getLocalFilesSupportInfo(): { supported: boolean; message: string | null } {
+    try {
+        const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string } })
+            .Capacitor;
+        if (cap?.isNativePlatform?.() && cap.getPlatform?.() === 'android') {
+            return { supported: true, message: null };
+        }
+    } catch {
+        /* not Capacitor */
+    }
+
     const isFileSystemAccessSupported = 'showDirectoryPicker' in window;
 
     if (isFileSystemAccessSupported) {

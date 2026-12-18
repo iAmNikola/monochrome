@@ -2894,9 +2894,28 @@ export class UIRenderer {
         const listContainer = document.getElementById('local-files-list');
         const selectBtnText = document.getElementById('select-local-folder-text');
 
+        let hasLocalSource = false;
+        let localLabel = '';
         const handle = await db.getSetting('local_folder_handle');
         if (handle) {
-            if (selectBtnText) selectBtnText.textContent = `Load "${handle.name}"`;
+            hasLocalSource = true;
+            localLabel = handle.name;
+        } else {
+            try {
+                const { isAndroidNative } = await import('./native-shell.ts');
+                if (isAndroidNative()) {
+                    const { androidMusicFolderSelected } = await import('./android-local-music.ts');
+                    if (await androidMusicFolderSelected()) {
+                        hasLocalSource = true;
+                        localLabel = 'Music folder';
+                    }
+                }
+            } catch {
+                /* ignore */
+            }
+        }
+        if (hasLocalSource) {
+            if (selectBtnText) selectBtnText.textContent = localLabel ? `Load "${localLabel}"` : 'Load folder';
 
             if (window.localFilesCache && window.localFilesCache.length > 0) {
                 if (introDiv) introDiv.style.display = 'none';

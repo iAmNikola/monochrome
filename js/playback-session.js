@@ -47,8 +47,21 @@ function loadTurnstile() {
 
 const CHALLENGE_ORIGIN = 'https://monochrome.st';
 
+function isCapacitorNativeShell() {
+    try {
+        const c = window.Capacitor;
+        return !!(c && typeof c.isNativePlatform === 'function' && c.isNativePlatform());
+    } catch {
+        return false;
+    }
+}
+
 function needsFramedChallenge() {
-    return !/^https?:$/.test(location.protocol) || location.hostname === 'tauri.localhost';
+    return (
+        !/^https?:$/.test(location.protocol) ||
+        location.hostname === 'tauri.localhost' ||
+        isCapacitorNativeShell()
+    );
 }
 
 function challengeBox() {
@@ -66,7 +79,8 @@ function challengeBox() {
 async function solveFramedChallenge() {
     const box = challengeBox();
     const frame = document.createElement('iframe');
-    frame.src = `${CHALLENGE_ORIGIN}/challenge`;
+    // Bundled challenge (Capacitor https://localhost is not on monochrome.st's allowlist).
+    frame.src = new URL('challenge.html', document.baseURI).href;
     frame.title = 'Playback check';
     frame.style.cssText = 'display:block;width:300px;height:65px;border:0;background:transparent';
     box.lastElementChild.appendChild(frame);
@@ -76,7 +90,9 @@ async function solveFramedChallenge() {
         return await new Promise((resolve, reject) => {
             timer = setTimeout(() => reject(new Error('challenge timed out')), 45000);
             onMessage = (e) => {
-                if (e.origin !== CHALLENGE_ORIGIN) return;
+                const fromBundled =
+                    e.origin === location.origin || e.origin === 'null' || e.origin === '';
+                if (e.origin !== CHALLENGE_ORIGIN && !fromBundled) return;
                 const d = e.data;
                 if (!d || d.type !== 'monochrome-challenge') return;
                 if (d.state === 'interactive') box.style.display = 'block';

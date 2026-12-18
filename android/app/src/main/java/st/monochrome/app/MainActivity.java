@@ -10,6 +10,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(BackgroundAudioPlugin.class);
         registerPlugin(AndroidDownloadPlugin.class);
         registerPlugin(MonochromeFfmpegPlugin.class);
+        registerPlugin(LocalMusicPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
