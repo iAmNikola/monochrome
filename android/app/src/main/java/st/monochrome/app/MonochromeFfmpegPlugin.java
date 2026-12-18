@@ -21,8 +21,7 @@ public class MonochromeFfmpegPlugin extends Plugin {
             return;
         }
 
-        Integer bitrate = call.getInteger("bitrateKbps");
-        int kbps = bitrate != null && bitrate > 0 ? bitrate : 192;
+        int kbps = call.getInt("bitrateKbps", 192);
         String command =
             String.format(
                 "-y -i \"%s\" -map_metadata 0 -c:a libmp3lame -b:a %dk -ar 44100 \"%s\"",
