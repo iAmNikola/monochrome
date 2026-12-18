@@ -14,12 +14,14 @@ const STORAGE_KEY = 'playback-session';
 const RENEW_MARGIN_SECS = 30 * 60;
 
 let current = load();
-let pending = null;
+let sessionWork = null;
 
 function load() {
     try {
         const v = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-        return v && typeof v.session === 'string' && typeof v.expires === 'number' ? v : null;
+        if (!v || typeof v.expires !== 'number') return null;
+        if (typeof v.session !== 'string') return null;
+        return v;
     } catch {
         return null;
     }
@@ -56,22 +58,28 @@ function isCapacitorNativeShell() {
     }
 }
 
-function isCapacitorAndroid() {
+function capacitorPlatform() {
     try {
         const c = window.Capacitor;
-        return !!(
-            c &&
-            typeof c.isNativePlatform === 'function' &&
-            c.isNativePlatform() &&
-            typeof c.getPlatform === 'function' &&
-            c.getPlatform() === 'android'
-        );
+        return c && typeof c.getPlatform === 'function' ? c.getPlatform() : '';
     } catch {
-        return false;
+        return '';
     }
 }
 
-async function solveAndroidPlaybackChallenge() {
+function isCapacitorAndroid() {
+    return isCapacitorNativeShell() && capacitorPlatform() === 'android';
+}
+
+function isCapacitorIos() {
+    return isCapacitorNativeShell() && capacitorPlatform() === 'ios';
+}
+
+function usesNativePlaybackChallenge() {
+    return isCapacitorAndroid() || isCapacitorIos();
+}
+
+async function solveNativePlaybackChallenge() {
     const { registerPlugin } = await import('@capacitor/core');
     const playbackChallenge = registerPlugin('PlaybackChallenge');
     const result = await playbackChallenge.requestToken();
@@ -83,7 +91,7 @@ async function solveAndroidPlaybackChallenge() {
 }
 
 function needsFramedChallenge() {
-    if (isCapacitorAndroid()) return false;
+    if (usesNativePlaybackChallenge()) return false;
     if (isCapacitorNativeShell() && /^https?:$/.test(location.protocol)) {
         const host = location.hostname;
         if (host === 'localhost' || host === '127.0.0.1') return false;
@@ -107,8 +115,6 @@ async function solveFramedChallenge() {
     const box = challengeBox();
     box.style.display = 'block';
     const frame = document.createElement('iframe');
-    // Bundled challenge (Capacitor https://localhost is not on monochrome.st's allowlist).
-    // Turnstile hostname must be monochrome.st; bundled localhost challenge always errors.
     frame.src = `${CHALLENGE_ORIGIN}/challenge`;
     frame.title = 'Playback check';
     frame.style.cssText = 'display:block;width:300px;height:65px;border:0;background:transparent';
@@ -117,7 +123,7 @@ async function solveFramedChallenge() {
     let timer;
     try {
         return await new Promise((resolve, reject) => {
-            timer = setTimeout(() => reject(new Error('challenge timed out')), 45000);
+            timer = setTimeout(() => reject(new Error('challenge timed out')), 60000);
             onMessage = (e) => {
                 const fromBundled =
                     e.origin === location.origin || e.origin === 'null' || e.origin === '';
@@ -139,8 +145,8 @@ async function solveFramedChallenge() {
 }
 
 async function solveChallenge() {
-    if (isCapacitorAndroid()) {
-        return solveAndroidPlaybackChallenge();
+    if (usesNativePlaybackChallenge()) {
+        return solveNativePlaybackChallenge();
     }
     if (needsFramedChallenge()) return solveFramedChallenge();
     const turnstile = await loadTurnstile();
@@ -183,9 +189,12 @@ async function createSession() {
     if (!res.ok) throw new Error(`session request failed: ${res.status}`);
     const data = await res.json();
     const session = String(data.session || '');
-    // An empty session means the backend isn't enforcing yet; check again in a bit.
     const expires = session ? Number(data.expires) || 0 : nowSecs() + RENEW_MARGIN_SECS + 600;
-    current = { session, expires };
+    current = {
+        session,
+        expires,
+        enforcementOptional: !session,
+    };
     try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
     } catch {
@@ -198,56 +207,47 @@ async function createSession() {
 let lastFailure = 0;
 
 function sessionUsableForStreams(s = current) {
-    return !!s && isFresh(s) && typeof s.session === 'string' && s.session.length > 0;
+    if (!s || !isFresh(s)) return false;
+    if (typeof s.session === 'string' && s.session.length > 0) return true;
+    return s.enforcementOptional === true;
+}
+
+function queueSessionWork() {
+    if (!sessionWork) {
+        sessionWork = createSession().finally(() => {
+            sessionWork = null;
+        });
+    }
+    return sessionWork;
 }
 
 /**
  * @param {{ required?: boolean }} [options]
- * When required is true, failures propagate (for play) and the Turnstile UI is retried.
+ * When required is true, failures propagate (for play) and verification is retried once.
  */
 export async function ensurePlaybackSession(options = {}) {
     const required = options.required === true;
     if (sessionUsableForStreams()) return current;
     if (!required && Date.now() - lastFailure < 30000) return current;
 
-    const startSession = () =>
-        createSession()
-            .catch((err) => {
-                lastFailure = Date.now();
-                console.warn('[playback-session]', err);
-                throw err instanceof Error
-                    ? err
-                    : new Error('Playback verification failed. Complete the security check and try again.');
-            })
-            .finally(() => {
-                pending = null;
-            });
-
-    if (!pending) {
-        pending = startSession().catch((err) => {
-            if (!required) {
-                console.warn('[playback-session] optional verify failed:', err);
-                return current;
-            }
-            throw err;
-        });
-    }
+    const run = () => queueSessionWork();
 
     try {
-        await pending;
+        await run();
     } catch (err) {
-        if (required && !sessionUsableForStreams()) {
-            pending = null;
-            lastFailure = 0;
-            await startSession();
-        } else if (required) {
-            throw err;
+        lastFailure = Date.now();
+        if (!required) {
+            console.warn('[playback-session] optional verify failed:', err);
+            return current;
         }
+        lastFailure = 0;
+        sessionWork = null;
+        await run();
     }
 
     if (required && !sessionUsableForStreams()) {
         throw new Error(
-            'Streaming is locked until playback verification succeeds. Check your connection and complete the security check above the player.'
+            'Streaming is locked until playback verification succeeds. Complete the security check (dialog above the player on Android), then try again.'
         );
     }
     return current;

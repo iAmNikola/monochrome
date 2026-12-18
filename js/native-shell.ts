@@ -1,15 +1,26 @@
+type CapacitorLike = {
+    isNativePlatform?: () => boolean;
+    getPlatform?: () => string;
+};
+
+function capacitor(): CapacitorLike | undefined {
+    try {
+        return (window as unknown as { Capacitor?: CapacitorLike }).Capacitor;
+    } catch {
+        return undefined;
+    }
+}
+
 /** True when running inside the Capacitor Android APK (local-only product build). */
 export function isAndroidNative(): boolean {
-    try {
-        const cap = (
-            window as unknown as {
-                Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
-            }
-        ).Capacitor;
-        return !!cap?.isNativePlatform?.() && cap.getPlatform?.() === 'android';
-    } catch {
-        return false;
-    }
+    const cap = capacitor();
+    return !!cap?.isNativePlatform?.() && cap.getPlatform?.() === 'android';
+}
+
+/** Capacitor iOS shell (playback plugin may need manual Xcode setup). */
+export function isCapacitorIos(): boolean {
+    const cap = capacitor();
+    return !!cap?.isNativePlatform?.() && cap.getPlatform?.() === 'ios';
 }
 
 /** Monochrome cloud accounts / sync are disabled on Android native. */

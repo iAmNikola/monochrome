@@ -728,7 +728,7 @@ export class TracksStreamerAPI {
         if (!id) return null;
         if (this.trackInfoFromStreamCache.has(id)) return this.trackInfoFromStreamCache.get(id);
 
-        await ensurePlaybackSession();
+        await ensurePlaybackSession().catch(() => {});
         const response = await this.fetchWithRetry(
             withPlaybackSession(`${this.baseUrl}/track/${encodeURIComponent(id)}`),
             {
@@ -1017,7 +1017,7 @@ export class TracksStreamerAPI {
     }
 
     async resolveTrackStream(idOrTrack, quality = 'LOSSLESS', options = {}) {
-        await ensurePlaybackSession();
+        await ensurePlaybackSession().catch(() => {});
         const inputTrack = options.track || (typeof idOrTrack === 'object' ? idOrTrack : null);
         const id = typeof idOrTrack === 'string' ? idOrTrack : String(inputTrack?.id || '');
 

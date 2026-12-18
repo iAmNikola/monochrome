@@ -1,11 +1,14 @@
 package st.monochrome.app;
 
+import android.app.Activity;
 import android.app.Dialog;
 import android.graphics.Color;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.LinearLayout;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
@@ -32,7 +35,7 @@ import org.json.JSONObject;
 public class PlaybackChallengePlugin extends Plugin {
 
     private static final String CHALLENGE_BASE_URL = "https://monochrome.st/";
-    private static final long TIMEOUT_MS = 90_000;
+    private static final long TIMEOUT_MS = 75_000;
 
     private PluginCall pendingCall;
     private Dialog dialog;
@@ -74,10 +77,25 @@ public class PlaybackChallengePlugin extends Plugin {
         challengeWebView.addJavascriptInterface(new ChallengeBridge(), "PlaybackChallengeBridge");
         challengeWebView.loadDataWithBaseURL(CHALLENGE_BASE_URL, html, "text/html", "UTF-8", null);
 
+        LinearLayout root = new LinearLayout(getContext());
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(24, 24, 24, 16);
+        root.setBackgroundColor(0xFF111111);
+        challengeWebView.setLayoutParams(
+            new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (180 * getContext().getResources().getDisplayMetrics().density))
+        );
+        root.addView(challengeWebView);
+
+        Button cancel = new Button(getContext());
+        cancel.setText("Cancel");
+        cancel.setOnClickListener(v -> finishWithError("challenge cancelled"));
+        root.addView(cancel);
+
         dialog = new Dialog(getContext(), android.R.style.Theme_DeviceDefault_Dialog);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        dialog.setContentView(challengeWebView);
-        dialog.setCancelable(false);
+        dialog.setContentView(root);
+        dialog.setCancelable(true);
+        dialog.setOnCancelListener(d -> finishWithError("challenge cancelled"));
         dialog.setOnDismissListener(d -> cleanup(false));
 
         Window window = dialog.getWindow();
@@ -136,7 +154,9 @@ public class PlaybackChallengePlugin extends Plugin {
     }
 
     private void finishWithToken(String token) {
-        handler.removeCallbacks(timeoutRunnable);
+        if (timeoutRunnable != null) {
+            handler.removeCallbacks(timeoutRunnable);
+        }
         PluginCall call = pendingCall;
         pendingCall = null;
         dismissDialog();
@@ -148,7 +168,9 @@ public class PlaybackChallengePlugin extends Plugin {
     }
 
     private void finishWithError(String message) {
-        handler.removeCallbacks(timeoutRunnable);
+        if (timeoutRunnable != null) {
+            handler.removeCallbacks(timeoutRunnable);
+        }
         PluginCall call = pendingCall;
         pendingCall = null;
         dismissDialog();
@@ -170,7 +192,9 @@ public class PlaybackChallengePlugin extends Plugin {
     }
 
     private void cleanup(boolean fromDismiss) {
-        handler.removeCallbacks(timeoutRunnable);
+        if (timeoutRunnable != null) {
+            handler.removeCallbacks(timeoutRunnable);
+        }
         if (fromDismiss && pendingCall != null) {
             PluginCall call = pendingCall;
             pendingCall = null;
@@ -188,7 +212,12 @@ public class PlaybackChallengePlugin extends Plugin {
 
         @JavascriptInterface
         public void postMessage(String json) {
-            getActivity().runOnUiThread(() -> onBridgeMessage(json));
+            Activity activity = getActivity();
+            if (activity == null) {
+                onBridgeMessage(json);
+                return;
+            }
+            activity.runOnUiThread(() -> onBridgeMessage(json));
         }
     }
 }

@@ -6,6 +6,8 @@
 
 This document is the single source of truth for turning Monochrome into a **sideloadable Android APK**, built on **GitHub-hosted Actions runners**, published to the repo **Releases** tab, with **local-first** playback/downloads and **Last.fm scrobbling**. No Monochrome cloud accounts; no server-side user data storage beyond streaming APIs and Last.fm.
 
+**Native shell behavior (playback, EQ, crossfade, quality):** see [NATIVE-SHELL-LIMITATIONS.md](NATIVE-SHELL-LIMITATIONS.md).
+
 ---
 
 ## Goals (acceptance)

@@ -452,8 +452,17 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     let storedQuality = localStorage.getItem('playback-quality');
     const { isAndroidNative } = await import('./native-shell.ts');
-    if (!storedQuality && isAndroidNative()) {
-        storedQuality = 'HIGH';
+    if (isAndroidNative()) {
+        const qualityMigrated = localStorage.getItem('android-playback-quality-migrated-v1');
+        if (!qualityMigrated) {
+            if (storedQuality === 'LOSSLESS' || !storedQuality) {
+                storedQuality = 'HIGH';
+                localStorage.setItem('playback-quality', 'HIGH');
+            }
+            localStorage.setItem('android-playback-quality-migrated-v1', '1');
+        } else if (!storedQuality) {
+            storedQuality = 'HIGH';
+        }
     }
     storedQuality = storedQuality || 'LOSSLESS';
     const currentQuality = normalizeQualityToken(storedQuality) || storedQuality;

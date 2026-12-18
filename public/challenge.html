@@ -31,6 +31,12 @@
                         PlaybackChallengeBridge.postMessage(JSON.stringify(data));
                     } catch {}
                 }
+                try {
+                    const ios = window.webkit?.messageHandlers?.playbackChallenge;
+                    if (ios && typeof ios.postMessage === 'function') {
+                        ios.postMessage(JSON.stringify(data));
+                    }
+                } catch {}
                 if (window.parent === window) return;
                 const embedder = location.ancestorOrigins?.[0];
                 if (!embedder || PARENTS.includes(embedder) || embedder.startsWith('https://localhost')) {

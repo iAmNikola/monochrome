@@ -32,6 +32,7 @@ import { SVG_CLOCK, SVG_PLAY, SVG_PAUSE, SVG_PLAY_LARGE, SVG_PAUSE_LARGE } from 
 import { UIRenderer } from './ui.js';
 import { MediaSession } from '@capgo/capacitor-media-session';
 import { withPlaybackSession } from './playback-session.js';
+import { assertPlaybackStreamReachable } from './playback-stream-probe.js';
 import { COVER_PLACEHOLDER, coverQuery, findCover } from './covers.js';
 
 const PLAYBACK_POSITION_KEY = 'monochrome-playback-position';
@@ -738,7 +739,11 @@ export class Player {
         element.removeAttribute('src');
         element.load();
         element.preload = singleUse ? 'none' : 'auto';
-        element.src = getProxyUrl(streamUrl);
+        let url = getProxyUrl(streamUrl);
+        if (typeof url === 'string' && /^https?:/i.test(url)) {
+            url = await assertPlaybackStreamReachable(url);
+        }
+        element.src = url;
         // Safari needs an explicit load after replacing a failed source.
         element.load();
     }
@@ -1594,6 +1599,7 @@ export class Player {
     }
 
     canCrossfadeStream(track, streamInfo) {
+        if (isAndroidNative()) return false;
         if (!track || track.type === 'video' || track.isLocal || track.isTracker || track.isPodcast) return false;
         const streamUrl = streamInfo?.url;
         if (!streamUrl || typeof streamUrl !== 'string') return false;
@@ -1611,6 +1617,7 @@ export class Player {
     }
 
     async crossfadeToNext(durationSeconds = 5, options = {}) {
+        if (isAndroidNative()) return false;
         if (this._crossfadePromise) return this._crossfadePromise;
         const { removeSilence = false, fadeStartTime: requestedFadeStartTime = null } = options;
 
