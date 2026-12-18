@@ -635,6 +635,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     const { initializeSettings } = await loadSettingsModule();
     await initializeSettings(scrobbler, Player.instance, MusicAPI.instance, UIRenderer.instance);
 
+    try {
+        const { improveAndroidShellUi } = await import('./android-shell-ui.ts');
+        improveAndroidShellUi();
+    } catch (e) {
+        console.warn('Android shell UI:', e);
+    }
+
     // Track sidebar navigation clicks
     document.querySelectorAll('.sidebar-nav a').forEach((link) => {
         link.addEventListener('click', () => {
@@ -2814,17 +2821,34 @@ document.addEventListener('DOMContentLoaded', async () => {
     const headerAccountImg = document.getElementById('header-account-img');
     const headerAccountIcon = document.getElementById('header-account-icon');
 
-    // Temporarily disable accounts - show popup
-    const isAccountsDisabled = false;
+    let isAccountsDisabled = false;
+    try {
+        const { isLocalOnlyShell } = await import('./native-shell.ts');
+        isAccountsDisabled = isLocalOnlyShell();
+    } catch {
+        /* ignore */
+    }
 
     if (headerAccountBtn && headerAccountDropdown) {
         if (isAccountsDisabled) {
-            headerAccountBtn.style.opacity = '0.5';
-            headerAccountBtn.style.cursor = 'not-allowed';
-            headerAccountBtn.title = 'Accounts temporarily unavailable';
-            headerAccountBtn.addEventListener('click', (e) => {
+            headerAccountBtn.title = 'Local Android app — use Settings for Last.fm';
+            headerAccountBtn.addEventListener('click', async (e) => {
                 e.stopPropagation();
-                alert('.');
+                headerAccountDropdown.classList.add('active');
+                headerAccountDropdown.innerHTML = `
+                    <p style="font-size:0.85rem;color:var(--muted-foreground);padding:0.5rem 0.75rem;margin:0;line-height:1.45">
+                        Monochrome cloud accounts and sync are not available in the Android app.
+                        Stream with the official API, scrobble via <strong>Settings → Scrobbling</strong>,
+                        and manage playback under <strong>Settings → Audio</strong> and <strong>Streaming</strong>.
+                    </p>
+                    <button type="button" class="btn-secondary" id="header-android-open-settings" style="width:calc(100% - 1rem);margin:0.25rem 0.5rem 0.5rem">
+                        Open Settings
+                    </button>
+                `;
+                document.getElementById('header-android-open-settings')?.addEventListener('click', () => {
+                    headerAccountDropdown.classList.remove('active');
+                    navigate('/settings');
+                });
             });
         } else {
             headerAccountBtn.addEventListener('click', async (e) => {

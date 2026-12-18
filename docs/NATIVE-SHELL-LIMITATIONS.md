@@ -18,10 +18,15 @@ Applies to the sideload **Android APK** (`st.monochrome.app`), not the desktop w
 
 - On first launch, unset quality defaults to **High (AAC)**. A one-time migration moves an existing **Lossless** preference to **High** (FLAC in WebView is unreliable).
 
-## Not on Android shell
+## Settings on Android
 
-- Monochrome cloud accounts (local-only shell).
-- Settings → **Instances** (tab not exposed in UI).
+- **Settings → Streaming** — API instances list (defaults to official `apiv2.monochrome.st`; you normally leave this alone).
+- **Settings → Audio** — crossfade and device sync are labeled and disabled where they do not apply; EQ/visualizer notes explain streaming limits.
+- Header **account** menu explains local-first use and links to Settings (no Monochrome cloud login on Android).
+
+## Not on Android shell yet
+
+- Monochrome cloud accounts and cross-device sync.
 - Desktop **offline.js** (Tauri) — native download library is separate work.
 
 See [ANDROID-ROADMAP.md](ANDROID-ROADMAP.md).
