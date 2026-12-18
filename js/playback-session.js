@@ -71,12 +71,8 @@ function isCapacitorAndroid() {
     return isCapacitorNativeShell() && capacitorPlatform() === 'android';
 }
 
-function isCapacitorIos() {
-    return isCapacitorNativeShell() && capacitorPlatform() === 'ios';
-}
-
 function usesNativePlaybackChallenge() {
-    return isCapacitorAndroid() || isCapacitorIos();
+    return isCapacitorAndroid();
 }
 
 async function solveNativePlaybackChallenge() {

@@ -17,12 +17,6 @@ export function isAndroidNative(): boolean {
     return !!cap?.isNativePlatform?.() && cap.getPlatform?.() === 'android';
 }
 
-/** Capacitor iOS shell (playback plugin may need manual Xcode setup). */
-export function isCapacitorIos(): boolean {
-    const cap = capacitor();
-    return !!cap?.isNativePlatform?.() && cap.getPlatform?.() === 'ios';
-}
-
 /** Monochrome cloud accounts / sync are disabled on Android native. */
 export function isLocalOnlyShell(): boolean {
     return isAndroidNative() || !!(window as unknown as { __LOCAL_ONLY_SHELL__?: boolean }).__LOCAL_ONLY_SHELL__;

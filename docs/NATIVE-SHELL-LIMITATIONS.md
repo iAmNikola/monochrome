@@ -1,28 +1,27 @@
-# Capacitor native shell — known limitations (Android / iOS)
+# Android APK — known limitations
 
-Applies to the sideload **Android APK** (`st.monochrome.app`) and future **iOS** builds using the same web bundle.
+Applies to the sideload **Android APK** (`st.monochrome.app`), not the desktop web app at monochrome.st.
 
 ## Playback verification (Turnstile)
 
 - Streaming requires a **playback session** (`POST https://apiv2.monochrome.st/session` after Cloudflare Turnstile).
-- **Android** runs Turnstile in a native dialog WebView with base URL `https://monochrome.st/` (`PlaybackChallenge` plugin). Turnstile does not work on `https://localhost`.
-- **iOS** (when added): copy `capacitor-plugins/playback-challenge/ios/PlaybackChallengePlugin.swift` into the Xcode app target and register the plugin (see file header). Until then, iOS Capacitor builds may not pass verification.
+- Turnstile does not run on `https://localhost` inside the WebView. The **PlaybackChallenge** native plugin loads `challenge.html` with base URL `https://monochrome.st/` in a short dialog.
 
-## Audio on Android
+## Audio
 
-- **Web Audio / EQ / binaural DSP / visualizer** are **not** applied to **catalog streams** — audio plays through the plain `<audio>` element (avoids silent playback when `AudioContext` stays suspended after the challenge dialog).
-- **Crossfade** between streamed tracks is **disabled** on Android for the same reason (crossfade depends on the Web Audio graph).
-- **Volume** and **replay gain** still apply via the media element’s `volume` property.
-- **Downloaded / local (SAF) files** are unchanged; future work may add native FFmpeg + offline playback paths.
+- **Web Audio / EQ / binaural DSP / visualizer** are **not** applied to **catalog streams** — playback uses the plain `<audio>` element so audio stays audible after the challenge dialog (suspended `AudioContext` was causing silence).
+- **Crossfade** between streamed tracks is **disabled** on Android (depends on Web Audio).
+- **Volume** and **replay gain** still apply via the media element `volume`.
+- **Downloaded / local (SAF) files** use the same player paths as the web app where supported.
 
 ## Streaming quality
 
-- First launch on Android defaults to **High (AAC)** if no saved quality. A one-time migration lowers existing **Lossless** prefs to **High** (FLAC in WebView is unreliable).
+- On first launch, unset quality defaults to **High (AAC)**. A one-time migration moves an existing **Lossless** preference to **High** (FLAC in WebView is unreliable).
 
-## Not in scope on native shell
+## Not on Android shell
 
 - Monochrome cloud accounts (local-only shell).
-- Settings → **Instances** tab (UI not wired in upstream layout).
-- Desktop-style **offline.js** (Tauri) — Android download library is separate roadmap work.
+- Settings → **Instances** (tab not exposed in UI).
+- Desktop **offline.js** (Tauri) — native download library is separate work.
 
-See [ANDROID-ROADMAP.md](ANDROID-ROADMAP.md) for implementation phases.
+See [ANDROID-ROADMAP.md](ANDROID-ROADMAP.md).
