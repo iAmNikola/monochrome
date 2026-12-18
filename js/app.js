@@ -2620,6 +2620,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     } catch {}
 
     if (isNativeApp) {
+        try {
+            const { isAndroidNative } = await import('./native-shell.ts');
+            if (isAndroidNative()) {
+                window.__LOCAL_ONLY_SHELL__ = true;
+            }
+        } catch {}
         console.log('PWA disabled for native app shell');
         await disablePwaForAuthGate().catch(console.error);
     } else if (window.__AUTH_GATE__) {

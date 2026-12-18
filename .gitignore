@@ -15,6 +15,9 @@ bin/
 .storage/
 auth_storage/
 www
+# Capacitor — web bundle is copied in CI via `cap sync` (keeps repo smaller).
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
 neutralino.js
 package-lock.json
 # Direnv

@@ -55,6 +55,14 @@ export const customFormats: Record<string, CustomFormat> = {
         extension: 'mp3',
         category: 'MP3',
     },
+    FFMPEG_MP3_192: {
+        displayName: 'MP3 192kbps',
+        ffmpegArgs: ['-map_metadata', '-1', '-c:a', 'libmp3lame', '-b:a', '192k', '-ar', '44100'],
+        outputFilename: 'output.mp3',
+        outputMime: 'audio/mpeg',
+        extension: 'mp3',
+        category: 'MP3',
+    },
     FFMPEG_MP3_128: {
         displayName: 'MP3 128kbps',
         ffmpegArgs: ['-map_metadata', '-1', '-c:a', 'libmp3lame', '-b:a', '128k', '-ar', '44100'],

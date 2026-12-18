@@ -11,28 +11,67 @@ import {
 } from './ffmpegFormats';
 import { ffmpegInfo, ffmpegNewContainer, ffmpeg } from './ffmpeg';
 
+type NativeDownloadPlugin = {
+    saveDownload: (opts: { data: string; filename: string; mime: string }) => Promise<{ path?: string }>;
+};
+
+let nativeDownloadPlugin: NativeDownloadPlugin | null | undefined;
+
+async function getNativeDownloadPlugin(): Promise<NativeDownloadPlugin | null> {
+    if (nativeDownloadPlugin !== undefined) {
+        return nativeDownloadPlugin;
+    }
+    try {
+        const { Capacitor, registerPlugin } = await import('@capacitor/core');
+        if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') {
+            nativeDownloadPlugin = null;
+            return null;
+        }
+        nativeDownloadPlugin = registerPlugin<NativeDownloadPlugin>('AndroidDownload');
+        return nativeDownloadPlugin;
+    } catch {
+        nativeDownloadPlugin = null;
+        return null;
+    }
+}
+
 export function triggerDownload(blob: Blob, filename: string): void {
-    const dl = (
-        window as unknown as { AndroidDownload?: { saveDownload: (b64: string, n: string, m: string) => void } }
-    ).AndroidDownload;
-    if (dl && typeof dl.saveDownload === 'function') {
+    void (async () => {
+        const plugin = await getNativeDownloadPlugin();
+        if (plugin) {
+            const b64 = await blobToBase64(blob);
+            if (b64) {
+                try {
+                    await plugin.saveDownload({
+                        data: b64,
+                        filename,
+                        mime: blob.type || 'application/octet-stream',
+                    });
+                    return;
+                } catch {
+                    /* fall through */
+                }
+            }
+        }
+        downloadBlobViaAnchor(blob, filename);
+    })();
+}
+
+function blobToBase64(blob: Blob): Promise<string | null> {
+    return new Promise((resolve) => {
         const r = new FileReader();
         r.onloadend = () => {
             try {
                 const s = (r.result as string) || '';
                 const c = s.indexOf(',');
-                const b64 = c >= 0 ? s.substring(c + 1) : s;
-                dl.saveDownload(b64, filename, blob.type || 'application/octet-stream');
+                resolve(c >= 0 ? s.substring(c + 1) : s);
             } catch {
-                downloadBlobViaAnchor(blob, filename);
+                resolve(null);
             }
         };
-        r.onerror = () => downloadBlobViaAnchor(blob, filename);
+        r.onerror = () => resolve(null);
         r.readAsDataURL(blob);
-        return;
-    }
-
-    downloadBlobViaAnchor(blob, filename);
+    });
 }
 
 function downloadBlobViaAnchor(blob: Blob, filename: string): void {

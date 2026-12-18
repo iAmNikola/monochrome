@@ -100,6 +100,10 @@ Our Recommended way to use monochrome is through our official instance:
 
 For alternative instances, check [INSTANCES.md](INSTANCES.md).
 
+### Android APK (local / sideload)
+
+Builds are published from GitHub Actions to [**Releases**](https://github.com/iAmNikola/monochrome/releases) (debug-signed APK for personal install on your phone). Plan and status: [docs/ANDROID-ROADMAP.md](docs/ANDROID-ROADMAP.md). Install steps: [docs/ANDROID-INSTALL.md](docs/ANDROID-INSTALL.md).
+
 ---
 
 ## Self-Hosting

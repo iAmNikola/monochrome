@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Monochrome</string>
+    <string name="title_activity_main">Monochrome</string>
+    <string name="package_name">st.monochrome.app</string>
+    <string name="custom_url_scheme">st.monochrome.app</string>
+    <string name="background_audio_notification">Playing music</string>
+</resources>

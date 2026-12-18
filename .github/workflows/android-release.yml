@@ -1,0 +1,77 @@
+name: Android APK
+
+on:
+    workflow_dispatch:
+    push:
+        tags:
+            - 'v*'
+
+concurrency:
+    group: android-apk-${{ github.ref }}
+    cancel-in-progress: true
+
+permissions:
+    contents: write
+
+jobs:
+    build:
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v4
+
+            - name: Setup Bun
+              uses: oven-sh/setup-bun@v2
+
+            - name: Setup Java
+              uses: actions/setup-java@v4
+              with:
+                  distribution: temurin
+                  java-version: '21'
+
+            - name: Setup Android SDK
+              uses: android-actions/setup-android@v3
+
+            - name: Setup Gradle
+              uses: gradle/actions/setup-gradle@v4
+
+            - name: Install dependencies
+              run: bun install
+
+            - name: Build web app
+              run: bun run build
+
+            - name: Sync Capacitor Android
+              run: bunx cap sync android
+
+            - name: Assemble debug APK (sideload)
+              working-directory: android
+              env:
+                  ANDROID_VERSION_CODE: ${{ github.run_number }}
+                  ANDROID_VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || format('dev-{0}', github.run_number) }}
+              run: |
+                  chmod +x gradlew
+                  ./gradlew assembleDebug assembleRelease --no-daemon
+
+            - name: Prepare APK artifact
+              run: |
+                  mkdir -p release-apk
+                  VER="${ANDROID_VERSION_NAME:-dev}"
+                  cp android/app/build/outputs/apk/debug/app-debug.apk "release-apk/Monochrome-${VER}-debug.apk"
+                  cp android/app/build/outputs/apk/release/app-release.apk "release-apk/Monochrome-${VER}.apk"
+              env:
+                  ANDROID_VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || format('dev-{0}', github.run_number) }}
+
+            - name: Upload workflow artifact
+              uses: actions/upload-artifact@v4
+              with:
+                  name: monochrome-android-apk
+                  path: release-apk/*.apk
+                  retention-days: 90
+
+            - name: Publish GitHub Release
+              if: github.ref_type == 'tag'
+              uses: softprops/action-gh-release@v2
+              with:
+                  files: release-apk/*.apk
+                  generate_release_notes: true
