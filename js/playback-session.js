@@ -57,11 +57,13 @@ function isCapacitorNativeShell() {
 }
 
 function needsFramedChallenge() {
-    return (
-        !/^https?:$/.test(location.protocol) ||
-        location.hostname === 'tauri.localhost' ||
-        isCapacitorNativeShell()
-    );
+    // Capacitor Android/iOS load the bundle at https://localhost — inline Turnstile in the
+    // main WebView is far more reliable than a nested iframe (often never renders on Android).
+    if (isCapacitorNativeShell() && /^https?:$/.test(location.protocol)) {
+        const host = location.hostname;
+        if (host === 'localhost' || host === '127.0.0.1') return false;
+    }
+    return !/^https?:$/.test(location.protocol) || location.hostname === 'tauri.localhost';
 }
 
 function challengeBox() {
@@ -78,6 +80,7 @@ function challengeBox() {
 
 async function solveFramedChallenge() {
     const box = challengeBox();
+    box.style.display = 'block';
     const frame = document.createElement('iframe');
     // Bundled challenge (Capacitor https://localhost is not on monochrome.st's allowlist).
     frame.src = new URL('challenge.html', document.baseURI).href;
@@ -113,12 +116,13 @@ async function solveChallenge() {
     if (needsFramedChallenge()) return solveFramedChallenge();
     const turnstile = await loadTurnstile();
     const box = challengeBox();
+    box.style.display = 'block';
 
     let widgetId;
     let timer;
     try {
         return await new Promise((resolve, reject) => {
-            timer = setTimeout(() => reject(new Error('challenge timed out')), 45000);
+            timer = setTimeout(() => reject(new Error('challenge timed out')), 60000);
             widgetId = turnstile.render(box.lastElementChild, {
                 sitekey: TURNSTILE_SITE_KEY,
                 appearance: 'interaction-only',
@@ -164,22 +168,60 @@ async function createSession() {
 /** Makes sure a valid session exists (solving the challenge once if needed). */
 let lastFailure = 0;
 
-export async function ensurePlaybackSession() {
-    if (isFresh(current)) return current;
-    // After a failed challenge, don't re-prompt on every request; the backend decides with a 401.
-    if (Date.now() - lastFailure < 30000) return current;
-    if (!pending) {
-        pending = createSession()
+function sessionUsableForStreams(s = current) {
+    return !!s && isFresh(s) && typeof s.session === 'string' && s.session.length > 0;
+}
+
+/**
+ * @param {{ required?: boolean }} [options]
+ * When required is true, failures propagate (for play) and the Turnstile UI is retried.
+ */
+export async function ensurePlaybackSession(options = {}) {
+    const required = options.required === true;
+    if (sessionUsableForStreams()) return current;
+    if (!required && Date.now() - lastFailure < 30000) return current;
+
+    const startSession = () =>
+        createSession()
             .catch((err) => {
                 lastFailure = Date.now();
                 console.warn('[playback-session]', err);
-                return current;
+                throw err instanceof Error
+                    ? err
+                    : new Error('Playback verification failed. Complete the security check and try again.');
             })
             .finally(() => {
                 pending = null;
             });
+
+    if (!pending) {
+        pending = startSession().catch((err) => {
+            if (!required) {
+                console.warn('[playback-session] optional verify failed:', err);
+                return current;
+            }
+            throw err;
+        });
     }
-    return pending;
+
+    try {
+        await pending;
+    } catch (err) {
+        if (required && !sessionUsableForStreams()) {
+            pending = null;
+            lastFailure = 0;
+            await startSession();
+        } else if (required) {
+            throw err;
+        }
+    }
+
+    if (required && !sessionUsableForStreams()) {
+        throw new Error(
+            'Streaming is locked until playback verification succeeds. Check your connection and complete the security check above the player.'
+        );
+    }
+    return current;
 }
 
 /** Drops the stored session, e.g. after the backend rejected it. */

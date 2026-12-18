@@ -359,7 +359,7 @@ export class MusicAPI {
 
         const cid = await resolveCatalogId(id, track, this.tracksStreamerAPI, quality);
         if (!cid) throw new Error(`Could not resolve stream URL for track ID: ${id}`);
-        await ensurePlaybackSession();
+        await ensurePlaybackSession({ required: true });
         return listenStream(cid, quality, { track, attempt: options?.attempt || 0 });
     }
 

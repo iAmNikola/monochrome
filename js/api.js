@@ -1677,7 +1677,7 @@ export class LosslessAPI {
 
     async getStreamUrl(id, quality = 'LOSSLESS', options = {}) {
         const cacheKey = `stream_info_${id}_${quality}`;
-        if (!devModeSettings.isEnabled()) await ensurePlaybackSession();
+        if (!devModeSettings.isEnabled()) await ensurePlaybackSession({ required: true });
 
         if (!options?.attempt && this.streamCache.has(cacheKey)) {
             const cached = this.streamCache.get(cacheKey);

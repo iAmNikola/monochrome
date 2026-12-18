@@ -1,6 +1,8 @@
 package st.monochrome.app;
 
 import android.os.Bundle;
+import android.webkit.CookieManager;
+import android.webkit.WebView;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -12,5 +14,21 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(MonochromeFfmpegPlugin.class);
         registerPlugin(LocalMusicPlugin.class);
         super.onCreate(savedInstanceState);
+        configureWebViewForPlayback();
+    }
+
+    /** Cloudflare Turnstile (playback session) needs third-party cookies in the WebView. */
+    private void configureWebViewForPlayback() {
+        try {
+            WebView webView = getBridge().getWebView();
+            if (webView == null) {
+                return;
+            }
+            CookieManager cookieManager = CookieManager.getInstance();
+            cookieManager.setAcceptCookie(true);
+            cookieManager.setAcceptThirdPartyCookies(webView, true);
+        } catch (Exception ignored) {
+            // Bridge not ready — playback session may still work with inline Turnstile.
+        }
     }
 }

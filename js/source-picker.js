@@ -76,7 +76,7 @@ function sleep(ms, signal) {
 }
 
 export async function fetchListen(id, quality, { track = null, signal, from = 0, timeoutMs = 0, failed = null } = {}) {
-    await ensurePlaybackSession();
+    await ensurePlaybackSession({ required: true });
     let last = null;
     let waits = 0;
     let renewed = false;
@@ -103,7 +103,7 @@ export async function fetchListen(id, quality, { track = null, signal, from = 0,
             if (res.status === 401 && !renewed) {
                 renewed = true;
                 if (withPlaybackSession(info.url) === info.url) clearPlaybackSession();
-                await ensurePlaybackSession();
+                await ensurePlaybackSession({ required: true });
                 last = null;
                 attempt -= 1;
                 continue;

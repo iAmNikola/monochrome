@@ -450,10 +450,23 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const audioPlayer = document.getElementById('audio-player');
 
-    const storedQuality = localStorage.getItem('playback-quality') || 'LOSSLESS';
+    let storedQuality = localStorage.getItem('playback-quality');
+    const { isAndroidNative } = await import('./native-shell.ts');
+    if (!storedQuality && isAndroidNative()) {
+        storedQuality = 'HIGH';
+    }
+    storedQuality = storedQuality || 'LOSSLESS';
     const currentQuality = normalizeQualityToken(storedQuality) || storedQuality;
     if (currentQuality !== storedQuality) localStorage.setItem('playback-quality', currentQuality);
+    if (isAndroidNative()) {
+        // crossorigin=anonymous + CDN redirects often yields MEDIA_ERR_SRC_NOT_SUPPORTED on Android WebView.
+        audioPlayer?.removeAttribute('crossorigin');
+    }
     await Player.initialize(audioPlayer, MusicAPI.instance, currentQuality);
+    if (isAndroidNative()) {
+        const crossfade = document.getElementById('audio-player-crossfade');
+        crossfade?.removeAttribute('crossorigin');
+    }
 
     // Initialize tracker
     initTracker().catch(console.error);
