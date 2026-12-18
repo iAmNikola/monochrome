@@ -476,8 +476,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         const crossfade = document.getElementById('audio-player-crossfade');
         crossfade?.removeAttribute('crossorigin');
         const { initAndroidLibrary, pruneAndroidLibrary } = await import('./android-library.ts');
-        await initAndroidLibrary();
-        void pruneAndroidLibrary();
+        void initAndroidLibrary()
+            .catch(() => {})
+            .then(() => pruneAndroidLibrary());
     }
 
     // Initialize tracker

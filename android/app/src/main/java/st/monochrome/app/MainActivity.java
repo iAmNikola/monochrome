@@ -17,7 +17,11 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(MonochromeLibraryPlugin.class);
         super.onCreate(savedInstanceState);
         configureWebViewForPlayback();
-        LibraryPruneScheduler.schedule(this);
+        try {
+            LibraryPruneScheduler.schedule(this);
+        } catch (Exception ignored) {
+            // WorkManager unavailable — JS startup prune still runs.
+        }
     }
 
     /** Cloudflare Turnstile (playback session) needs third-party cookies in the WebView. */

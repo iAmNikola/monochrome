@@ -45,10 +45,29 @@ const queue: Array<{
 }> = [];
 let active = 0;
 let ready: Promise<void> | null = null;
+let libraryLoaded = false;
 let writing = Promise.resolve();
 const coverFiles = new Map<string, string>();
 
 let plugin: LibraryPlugin | null | undefined;
+
+const NATIVE_CALL_TIMEOUT_MS = 12_000;
+
+function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`${label} timed out`)), NATIVE_CALL_TIMEOUT_MS);
+        promise.then(
+            (v) => {
+                clearTimeout(timer);
+                resolve(v);
+            },
+            (e) => {
+                clearTimeout(timer);
+                reject(e);
+            }
+        );
+    });
+}
 
 function keyOf(t: unknown): string {
     return String(t && typeof t === 'object' && t !== null && 'id' in t ? (t as { id: string }).id : t);
@@ -197,13 +216,25 @@ export function androidLibraryCoverUrl(cover: string | null | undefined): string
     return toPlayableUrl(abs);
 }
 
+/** Hot path: only returns a hit when the native index has finished loading. */
+export function peekAndroidLibraryStreamInfo(id: string | null | undefined) {
+    if (!libraryLoaded) return null;
+    return androidLibraryStreamInfo(id);
+}
+
+export function peekAndroidLibraryCoverUrl(cover: string | null | undefined): string | null {
+    if (!libraryLoaded) return null;
+    return androidLibraryCoverUrl(cover);
+}
+
 export async function initAndroidLibrary(): Promise<void> {
     if (!isAndroidNative()) return;
     if (ready) return ready;
     ready = (async () => {
+        libraryLoaded = false;
         const lib = await getPlugin();
         if (!lib) return;
-        const { json } = await lib.readIndex();
+        const { json } = await withTimeout(lib.readIndex(), 'MonochromeLibrary.readIndex');
         let index: { tracks?: AndroidLibraryEntry[] } = {};
         try {
             index = JSON.parse(json || '{"version":1,"tracks":[]}');
@@ -218,15 +249,15 @@ export async function initAndroidLibrary(): Promise<void> {
                 dirty = true;
                 continue;
             }
-            const stat = await lib.getAbsolutePath({ path: e.file });
-            if (!stat.exists) {
+            const stat = await withTimeout(lib.getAbsolutePath({ path: e.file }), 'getAbsolutePath');
+            if (!stat.exists || (stat.size ?? 0) < 512) {
                 dirty = true;
                 continue;
             }
             const size = stat.size ?? e.size ?? 0;
             absPaths.set(e.file, stat.absolutePath || '');
             if (e.coverFile) {
-                const cst = await lib.getAbsolutePath({ path: e.coverFile });
+                const cst = await withTimeout(lib.getAbsolutePath({ path: e.coverFile }), 'getAbsolutePath');
                 if (cst.exists && cst.absolutePath) absPaths.set(e.coverFile, cst.absolutePath);
                 else delete e.coverFile;
             }
@@ -234,10 +265,26 @@ export async function initAndroidLibrary(): Promise<void> {
         }
         indexCovers();
         if (dirty) await persistIndex();
-        await lib.setRetentionDays({ days: androidLibraryRetentionDays() });
-        emit();
-    })().catch((e) => console.warn('[android-library] init failed', e));
+        try {
+            await lib.setRetentionDays({ days: androidLibraryRetentionDays() });
+        } catch {
+            /* optional on older builds */
+        }
+        libraryLoaded = true;
+        if (dirty) emit();
+    })()
+        .catch((e) => {
+            libraryLoaded = false;
+            ready = null;
+            console.warn('[android-library] init failed', e);
+        });
     return ready;
+}
+
+/** Fire-and-forget init; safe before the Capacitor bridge is fully up. */
+export function ensureAndroidLibraryInit(): void {
+    if (!isAndroidNative()) return;
+    void initAndroidLibrary();
 }
 
 export async function touchAndroidLibraryPlay(trackId: string): Promise<void> {
@@ -351,6 +398,7 @@ async function storeCachedTrack(
         absPaths.delete(old.file);
     }
     await persistIndex();
+    libraryLoaded = true;
 }
 
 function pump(): void {
