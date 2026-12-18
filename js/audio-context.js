@@ -6,6 +6,7 @@ import { isIos, isSafari } from './platform-detection.js';
 import { equalizerSettings, monoAudioSettings, binauralDspSettings } from './storage.js';
 import { BinauralDSP } from './binaural-dsp.js';
 import { isNativeAudio, makeNativeManager } from './native-audio.js';
+import { isAndroidNative } from './native-shell.ts';
 
 // Generate frequency array for given number of bands using logarithmic spacing
 function generateFrequencies(bandCount, minFreq = 20, maxFreq = 20000) {
@@ -485,6 +486,13 @@ class AudioContextManager {
         if (this.isInitialized) return;
         if (!audioElement) return;
 
+        // Capacitor Android: Web Audio + MediaElementSource often plays silently (context stays
+        // suspended after the Turnstile dialog). Use the <audio> element directly instead.
+        if (isAndroidNative()) {
+            this.audio = audioElement;
+            return;
+        }
+
         this.audio = audioElement;
 
         try {
@@ -566,6 +574,10 @@ class AudioContextManager {
     }
 
     changeSource(audioElement) {
+        if (isAndroidNative()) {
+            this.audio = audioElement;
+            return;
+        }
         if (!this.audioContext) {
             this.init(audioElement);
             return;

@@ -21,6 +21,7 @@ import {
 } from './storage.js';
 import { audioContextManager } from './audio-context.js';
 import { isIos, isSafari } from './platform-detection.js';
+import { isAndroidNative } from './native-shell.ts';
 import { isNativeAudio, nativizeMediaElement } from './native-audio.js';
 import { db } from './db.js';
 import { getProxyUrl } from './proxy-utils.js';
@@ -274,7 +275,7 @@ export class Player {
     }
 
     shouldUseNativeVolumeControl() {
-        return isSafari && !isNativeAudio;
+        return isAndroidNative() || (isSafari && !isNativeAudio);
     }
 
     applyReplayGain() {
