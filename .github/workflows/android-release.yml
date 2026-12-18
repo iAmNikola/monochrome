@@ -56,7 +56,8 @@ jobs:
                   ANDROID_VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || format('dev-{0}', github.run_number) }}
               run: |
                   chmod +x gradlew
-                  ./gradlew assembleDebug assembleRelease --no-daemon
+                  set -o pipefail
+                  ./gradlew assembleDebug assembleRelease --no-daemon --stacktrace 2>&1 | tee ../gradle-build.log
 
             - name: Prepare APK artifact
               run: |
@@ -67,7 +68,16 @@ jobs:
               env:
                   ANDROID_VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || format('dev-{0}', github.run_number) }}
 
+            - name: Upload Gradle log on failure
+              if: failure()
+              uses: actions/upload-artifact@v4
+              with:
+                  name: gradle-build-log
+                  path: gradle-build.log
+                  retention-days: 14
+
             - name: Upload workflow artifact
+              if: success()
               uses: actions/upload-artifact@v4
               with:
                   name: monochrome-android-apk

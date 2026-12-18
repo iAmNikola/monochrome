@@ -16,13 +16,12 @@ public class MonochromeFfmpegPlugin extends Plugin {
     public void transcodeToMp3(PluginCall call) {
         String inputPath = call.getString("inputPath");
         String outputPath = call.getString("outputPath");
-        Integer bitrate = call.getInt("bitrateKbps", 192);
-
         if (inputPath == null || outputPath == null) {
             call.reject("inputPath and outputPath are required");
             return;
         }
 
+        Integer bitrate = call.getInteger("bitrateKbps");
         int kbps = bitrate != null && bitrate > 0 ? bitrate : 192;
         String command =
             String.format(
