@@ -13,6 +13,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AndroidDownloadPlugin.class);
         registerPlugin(MonochromeFfmpegPlugin.class);
         registerPlugin(LocalMusicPlugin.class);
+        registerPlugin(PlaybackChallengePlugin.class);
         super.onCreate(savedInstanceState);
         configureWebViewForPlayback();
     }

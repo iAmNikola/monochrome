@@ -25,8 +25,13 @@
                 'capacitor://localhost',
             ];
             const send = (msg) => {
-                if (window.parent === window) return;
                 const data = { type: 'monochrome-challenge', ...msg };
+                if (window.PlaybackChallengeBridge && typeof PlaybackChallengeBridge.postMessage === 'function') {
+                    try {
+                        PlaybackChallengeBridge.postMessage(JSON.stringify(data));
+                    } catch {}
+                }
+                if (window.parent === window) return;
                 const embedder = location.ancestorOrigins?.[0];
                 if (!embedder || PARENTS.includes(embedder) || embedder.startsWith('https://localhost')) {
                     window.parent.postMessage(data, '*');

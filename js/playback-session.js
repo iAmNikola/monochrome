@@ -56,9 +56,34 @@ function isCapacitorNativeShell() {
     }
 }
 
+function isCapacitorAndroid() {
+    try {
+        const c = window.Capacitor;
+        return !!(
+            c &&
+            typeof c.isNativePlatform === 'function' &&
+            c.isNativePlatform() &&
+            typeof c.getPlatform === 'function' &&
+            c.getPlatform() === 'android'
+        );
+    } catch {
+        return false;
+    }
+}
+
+async function solveAndroidPlaybackChallenge() {
+    const { registerPlugin } = await import('@capacitor/core');
+    const playbackChallenge = registerPlugin('PlaybackChallenge');
+    const result = await playbackChallenge.requestToken();
+    const token = result?.token;
+    if (typeof token !== 'string' || !token) {
+        throw new Error('challenge error');
+    }
+    return token;
+}
+
 function needsFramedChallenge() {
-    // Capacitor Android/iOS load the bundle at https://localhost — inline Turnstile in the
-    // main WebView is far more reliable than a nested iframe (often never renders on Android).
+    if (isCapacitorAndroid()) return false;
     if (isCapacitorNativeShell() && /^https?:$/.test(location.protocol)) {
         const host = location.hostname;
         if (host === 'localhost' || host === '127.0.0.1') return false;
@@ -83,7 +108,8 @@ async function solveFramedChallenge() {
     box.style.display = 'block';
     const frame = document.createElement('iframe');
     // Bundled challenge (Capacitor https://localhost is not on monochrome.st's allowlist).
-    frame.src = new URL('challenge.html', document.baseURI).href;
+    // Turnstile hostname must be monochrome.st; bundled localhost challenge always errors.
+    frame.src = `${CHALLENGE_ORIGIN}/challenge`;
     frame.title = 'Playback check';
     frame.style.cssText = 'display:block;width:300px;height:65px;border:0;background:transparent';
     box.lastElementChild.appendChild(frame);
@@ -113,6 +139,9 @@ async function solveFramedChallenge() {
 }
 
 async function solveChallenge() {
+    if (isCapacitorAndroid()) {
+        return solveAndroidPlaybackChallenge();
+    }
     if (needsFramedChallenge()) return solveFramedChallenge();
     const turnstile = await loadTurnstile();
     const box = challengeBox();
