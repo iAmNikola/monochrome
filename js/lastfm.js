@@ -1,5 +1,10 @@
 //js/lastfm.js
 import { lastFMStorage } from './storage.js';
+import {
+    dequeuePendingScrobbles,
+    enqueuePendingScrobble,
+    loadPendingScrobbles,
+} from './lastfm-pending.js';
 
 export class LastFMScrobbler {
     constructor() {
@@ -14,9 +19,11 @@ export class LastFMScrobbler {
         this.scrobbleThreshold = 0;
         this.hasScrobbled = false;
         this.isScrobbling = false;
+        this.trackStartedAt = null;
 
         this.loadCredentials();
         this.loadSession();
+        void this.flushPendingScrobbles();
     }
 
     loadCredentials() {
@@ -236,6 +243,7 @@ export class LastFMScrobbler {
         if (!this.isAuthenticated()) return;
 
         this.currentTrack = track;
+        this.trackStartedAt = Math.floor(Date.now() / 1000);
         // Only reset hasScrobbled if we're not currently in the middle of scrobbling
         // to prevent race conditions that could cause double scrobbles
         if (!this.isScrobbling) {
@@ -295,13 +303,12 @@ export class LastFMScrobbler {
         this.isScrobbling = true;
 
         try {
-            const timestamp = Math.floor(Date.now() / 1000);
             const scrobbleTitle = this.currentTrack.cleanTitle || this.currentTrack.title;
 
             const params = {
                 artist: this._getScrobbleArtist(this.currentTrack),
                 track: scrobbleTitle,
-                timestamp: timestamp,
+                timestamp: this.trackStartedAt || Math.floor(Date.now() / 1000),
             };
 
             if (this.currentTrack.album?.title) {
@@ -320,8 +327,18 @@ export class LastFMScrobbler {
 
             this.hasScrobbled = true;
             console.log('Scrobbled:', this.currentTrack.cleanTitle || this.currentTrack.title);
+            void this.flushPendingScrobbles();
         } catch (error) {
             console.error('Failed to scrobble:', error);
+            enqueuePendingScrobble({
+                artist: this._getScrobbleArtist(this.currentTrack),
+                track: this.currentTrack.cleanTitle || this.currentTrack.title,
+                timestamp: this.trackStartedAt || Math.floor(Date.now() / 1000),
+                album: this.currentTrack.album?.title,
+                duration: this.currentTrack.duration
+                    ? Math.floor(this.currentTrack.duration)
+                    : undefined,
+            });
         } finally {
             this.isScrobbling = false;
         }
@@ -350,6 +367,23 @@ export class LastFMScrobbler {
 
     onPlaybackStop() {
         this.clearScrobbleTimer();
+    }
+
+    async flushPendingScrobbles() {
+        if (!this.isAuthenticated() || !loadPendingScrobbles().length) {
+            return;
+        }
+        const batch = dequeuePendingScrobbles(50);
+        for (const entry of batch) {
+            try {
+                const params = { ...entry };
+                await this.makeRequest('track.scrobble', params, true);
+            } catch (error) {
+                console.warn('Pending scrobble retry failed, re-queuing', error);
+                enqueuePendingScrobble(entry);
+                break;
+            }
+        }
     }
 
     disconnect() {
