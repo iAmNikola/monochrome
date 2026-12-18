@@ -14,8 +14,10 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(MonochromeFfmpegPlugin.class);
         registerPlugin(LocalMusicPlugin.class);
         registerPlugin(PlaybackChallengePlugin.class);
+        registerPlugin(MonochromeLibraryPlugin.class);
         super.onCreate(savedInstanceState);
         configureWebViewForPlayback();
+        LibraryPruneScheduler.schedule(this);
     }
 
     /** Cloudflare Turnstile (playback session) needs third-party cookies in the WebView. */

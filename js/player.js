@@ -22,6 +22,7 @@ import {
 import { audioContextManager } from './audio-context.js';
 import { isIos, isSafari } from './platform-detection.js';
 import { isAndroidNative } from './native-shell.ts';
+import { touchAndroidLibraryPlay } from './android-library.ts';
 import { isNativeAudio, nativizeMediaElement } from './native-audio.js';
 import { db } from './db.js';
 import { getProxyUrl } from './proxy-utils.js';
@@ -129,6 +130,9 @@ export class Player {
         this.audioElements.forEach((element) => element.addEventListener('exact-seek-request', handleExactSeekRequest));
         if (this.video) {
             this.video.addEventListener('exact-seek-request', handleExactSeekRequest);
+        }
+        if (typeof window !== 'undefined') {
+            window.addEventListener('android-library-changed', () => this.preloadCache.clear());
         }
 
         const bufferingOn = (e) => {
@@ -783,6 +787,9 @@ export class Player {
 
         this.currentStreamInfo = streamInfo;
         this.refreshServedQuality(track, streamInfo);
+        if (streamInfo?.source === 'android-library' && track?.id) {
+            void touchAndroidLibraryPlay(String(track.id));
+        }
 
         if (streamInfo.rgInfo) {
             this.currentRgValues = streamInfo.rgInfo;
@@ -1311,6 +1318,9 @@ export class Player {
 
                 streamUrl = resolvedStreamInfo.url;
                 this.currentStreamInfo = resolvedStreamInfo;
+                if (resolvedStreamInfo?.source === 'android-library' && track?.id) {
+                    void touchAndroidLibraryPlay(String(track.id));
+                }
                 this.currentStreamProvider = resolvedStreamInfo.provider || null;
                 track.playbackQualityInfo = {
                     codec: resolvedStreamInfo.codec,

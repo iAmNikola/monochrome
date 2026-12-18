@@ -658,6 +658,11 @@ export async function initializePlayerEvents(player, audioPlayer, scrobbler, ui)
             }
             listeningTracker.forceFlush();
             _previousTrackId = null;
+            if (player.currentTrack) {
+                void import('./android-library.ts').then((lib) =>
+                    lib.autoCacheAfterFullPlay(player.currentTrack, MusicAPI.instance)
+                );
+            }
             if (player.consumeSleepAtTrackEnd()) return;
             void player.playNext(0, { preserveGestureToken: true });
         });
