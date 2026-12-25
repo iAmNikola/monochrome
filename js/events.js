@@ -24,6 +24,7 @@ import { showNotification, downloadTrackWithMetadata, downloadAlbum, downloadPla
 import { removeModal } from './modal.js';
 import { downloadQualitySettings } from './storage.js';
 import { isExclusiveActive } from './native-audio.js';
+import { autoCacheAfterFullPlay } from './android-library.ts';
 import { clearPlaybackSession, isPlaybackSessionRejected, withPlaybackSession } from './playback-session.js';
 import { updateTabTitle, navigate } from './router.js';
 import { db } from './db.js';
@@ -659,11 +660,7 @@ export async function initializePlayerEvents(player, audioPlayer, scrobbler, ui)
             }
             listeningTracker.forceFlush();
             _previousTrackId = null;
-            if (player.currentTrack) {
-                void import('./android-library.ts').then((lib) =>
-                    lib.autoCacheAfterFullPlay(player.currentTrack, MusicAPI.instance)
-                );
-            }
+            void autoCacheAfterFullPlay(player.currentTrack, MusicAPI.instance);
             if (player.consumeSleepAtTrackEnd()) return;
             void player.playNext(0, { preserveGestureToken: true });
         });

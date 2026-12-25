@@ -13,6 +13,7 @@ import {
     isCollectionOffline,
     collectionKey,
 } from './offline.js';
+import { isAndroidNative } from './native-shell.ts';
 import { renderSocialLinksHTML } from './social-links.js';
 import {
     formatTime,
@@ -2720,7 +2721,9 @@ export class UIRenderer {
             usage.textContent = `${tracks.length} ${tracks.length === 1 ? 'track' : 'tracks'} · ${formatBytes(offlineUsage())}`;
         if (!tracks.length) {
             container.innerHTML = createPlaceholder(
-                'No downloads yet. Right-click a track, album or playlist and choose Download for offline.'
+                isAndroidNative()
+                    ? 'No downloads yet. Open the menu on a track, album or playlist and choose Download for offline.'
+                    : 'No downloads yet. Right-click a track, album or playlist and choose Download for offline.'
             );
             return;
         }
@@ -2902,7 +2905,6 @@ export class UIRenderer {
             localLabel = handle.name;
         } else {
             try {
-                const { isAndroidNative } = await import('./native-shell.ts');
                 if (isAndroidNative()) {
                     const { androidMusicFolderSelected } = await import('./android-local-music.ts');
                     if (await androidMusicFolderSelected()) {

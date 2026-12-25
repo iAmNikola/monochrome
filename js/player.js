@@ -22,7 +22,8 @@ import {
 import { audioContextManager } from './audio-context.js';
 import { isIos, isSafari } from './platform-detection.js';
 import { isAndroidNative } from './native-shell.ts';
-import { touchAndroidLibraryPlay } from './android-library.ts';
+import { offlineCoverUrl, touchOffline } from './offline.js';
+import { toBase64 } from './offline-backend.js';
 import { isNativeAudio, nativizeMediaElement, isExclusiveActive } from './native-audio.js';
 import { db } from './db.js';
 import { getProxyUrl } from './proxy-utils.js';
@@ -37,6 +38,18 @@ import { assertPlaybackStreamReachable } from './playback-stream-probe.js';
 import { COVER_PLACEHOLDER, coverQuery, findCover } from './covers.js';
 
 const PLAYBACK_POSITION_KEY = 'monochrome-playback-position';
+
+/** Covers stored on the phone as a data URL; native code can't load the WebView's own URLs. */
+async function localArtworkData(cover) {
+    const url = offlineCoverUrl(cover) || (cover.startsWith(location.origin) ? cover : null);
+    if (!url) return null;
+    try {
+        const res = await fetch(url);
+        return res.ok ? `data:image/jpeg;base64,${await toBase64(await res.blob())}` : null;
+    } catch {
+        return null;
+    }
+}
 
 export class Player {
     static #instance = null;
@@ -131,8 +144,9 @@ export class Player {
         if (this.video) {
             this.video.addEventListener('exact-seek-request', handleExactSeekRequest);
         }
-        if (typeof window !== 'undefined') {
-            window.addEventListener('android-library-changed', () => this.preloadCache.clear());
+        if (isAndroidNative()) {
+            // Preloaded entries may still point at the network copy of a track that was just saved.
+            window.addEventListener('offline-changed', () => this.preloadCache.clear());
         }
 
         const bufferingOn = (e) => {
@@ -789,9 +803,7 @@ export class Player {
 
         this.currentStreamInfo = streamInfo;
         this.refreshServedQuality(track, streamInfo);
-        if (streamInfo?.source === 'android-library' && track?.id) {
-            void touchAndroidLibraryPlay(String(track.id));
-        }
+        if (streamInfo?.source === 'offline') void touchOffline(track);
 
         if (streamInfo.rgInfo) {
             this.currentRgValues = streamInfo.rgInfo;
@@ -1320,9 +1332,7 @@ export class Player {
 
                 streamUrl = resolvedStreamInfo.url;
                 this.currentStreamInfo = resolvedStreamInfo;
-                if (resolvedStreamInfo?.source === 'android-library' && track?.id) {
-                    void touchAndroidLibraryPlay(String(track.id));
-                }
+                if (resolvedStreamInfo?.source === 'offline') void touchOffline(track);
                 this.currentStreamProvider = resolvedStreamInfo.provider || null;
                 track.playbackQualityInfo = {
                     codec: resolvedStreamInfo.codec,
@@ -2665,30 +2675,30 @@ export class Player {
 
     updateMediaSession(track) {
         const coverId = track.album?.cover;
-        const trackTitle = getTrackTitle(track);
+        const metadata = {
+            title: getTrackTitle(track) || 'Unknown Title',
+            artist: getTrackArtists(track) || 'Unknown Artist',
+            album: track.album?.title || 'Unknown Album',
+        };
+        const remoteCover = () => (this.api.getRemoteCoverUrl || this.api.getCoverUrl).call(this.api, coverId, '1280');
+        const withArtwork = (src) => ({ ...metadata, artwork: [{ src, sizes: '1280x1280', type: 'image/jpeg' }] });
 
-        // Force a refresh for picky Bluetooth systems by clearing metadata first
-        MediaSession.setMetadata({})
-            .finally(() =>
-                MediaSession.setMetadata({
-                    title: trackTitle || 'Unknown Title',
-                    artist: getTrackArtists(track) || 'Unknown Artist',
-                    album: track.album?.title || 'Unknown Album',
-                    artwork: coverId
-                        ? [
-                              {
-                                  src: (this.api.getRemoteCoverUrl || this.api.getCoverUrl).call(
-                                      this.api,
-                                      coverId,
-                                      '1280'
-                                  ),
-                                  sizes: '1280x1280',
-                                  type: 'image/jpeg',
-                              },
-                          ]
-                        : undefined,
-                })
-            )
+        const update = async () => {
+            if (isAndroidNative()) {
+                // The native side keeps the last cover when it can't load the new one, and holds the
+                // title back until it has. So show the text with no cover first, then add the cover.
+                await MediaSession.setMetadata(withArtwork('data:image/png;base64,'));
+                if (!coverId) return;
+                const src = (await localArtworkData(coverId)) || remoteCover();
+                if (this.currentTrack && this.currentTrack.id !== track.id) return;
+                await MediaSession.setMetadata(withArtwork(src));
+                return;
+            }
+            // Force a refresh for picky Bluetooth systems by clearing metadata first
+            await MediaSession.setMetadata({}).catch(() => {});
+            await MediaSession.setMetadata(coverId ? withArtwork(remoteCover()) : metadata);
+        };
+        void update()
             .catch(() => {})
             .finally(() => {
                 this.updateMediaSessionPlaybackState();

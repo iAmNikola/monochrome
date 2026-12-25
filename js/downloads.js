@@ -19,6 +19,7 @@ import {
     FolderPickerWriter,
     SequentialFileWriter,
     FallbackWriter,
+    MusicFolderWriter,
     isFileSystemWriteBroken,
 } from './bulk-download-writer.ts';
 import { FfmpegProgress } from './ffmpeg.types.js';
@@ -29,6 +30,7 @@ import { SVG_CLOSE } from './icons.ts';
 import { COVER_PLACEHOLDER, coverQuery, coverQueryAttr, knownCover } from './covers.js';
 import { MusicAPI } from './music-api.js';
 import { LyricsManager } from './lyrics.js';
+import { isAndroidNative } from './native-shell.ts';
 
 const downloadTasks = new Map();
 const bulkDownloadTasks = new Map();
@@ -674,6 +676,7 @@ async function bulkDownload({
 }
 
 async function createSingleTrackFolderWriter() {
+    if (isAndroidNative()) return new MusicFolderWriter();
     if (!modernSettings.downloadSinglesToFolder) return null;
 
     const method = modernSettings.bulkDownloadMethod;
@@ -717,6 +720,7 @@ async function createSingleTrackFolderWriter() {
 }
 
 async function createBulkWriter(folderName) {
+    if (isAndroidNative()) return new MusicFolderWriter();
     const writer = await createPreferredBulkWriter(folderName);
     const fallback = () => new ZipBlobWriter(`${folderName}.zip`);
     if (writer instanceof FolderPickerWriter) return new FallbackWriter(writer, fallback, true);

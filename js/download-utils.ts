@@ -10,68 +10,16 @@ import {
     transcodeWithContainerFormat,
 } from './ffmpegFormats';
 import { ffmpegInfo, ffmpegNewContainer, ffmpeg } from './ffmpeg';
-
-type NativeDownloadPlugin = {
-    saveDownload: (opts: { data: string; filename: string; mime: string }) => Promise<{ path?: string }>;
-};
-
-let nativeDownloadPlugin: NativeDownloadPlugin | null | undefined;
-
-async function getNativeDownloadPlugin(): Promise<NativeDownloadPlugin | null> {
-    if (nativeDownloadPlugin !== undefined) {
-        return nativeDownloadPlugin;
-    }
-    try {
-        const { Capacitor, registerPlugin } = await import('@capacitor/core');
-        if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') {
-            nativeDownloadPlugin = null;
-            return null;
-        }
-        nativeDownloadPlugin = registerPlugin<NativeDownloadPlugin>('AndroidDownload');
-        return nativeDownloadPlugin;
-    } catch {
-        nativeDownloadPlugin = null;
-        return null;
-    }
-}
+import { isAndroidNative } from './native-shell';
+import { exportToMusicFolder } from './offline-backend.js';
 
 export function triggerDownload(blob: Blob, filename: string): void {
-    void (async () => {
-        const plugin = await getNativeDownloadPlugin();
-        if (plugin) {
-            const b64 = await blobToBase64(blob);
-            if (b64) {
-                try {
-                    await plugin.saveDownload({
-                        data: b64,
-                        filename,
-                        mime: blob.type || 'application/octet-stream',
-                    });
-                    return;
-                } catch {
-                    /* fall through */
-                }
-            }
-        }
-        downloadBlobViaAnchor(blob, filename);
-    })();
-}
-
-function blobToBase64(blob: Blob): Promise<string | null> {
-    return new Promise((resolve) => {
-        const r = new FileReader();
-        r.onloadend = () => {
-            try {
-                const s = (r.result as string) || '';
-                const c = s.indexOf(',');
-                resolve(c >= 0 ? s.substring(c + 1) : s);
-            } catch {
-                resolve(null);
-            }
-        };
-        r.onerror = () => resolve(null);
-        r.readAsDataURL(blob);
-    });
+    if (isAndroidNative()) {
+        // The Android WebView ignores <a download>, so hand the file to the system instead.
+        void exportToMusicFolder(blob, filename).catch((e) => console.error('[download] export failed', e));
+        return;
+    }
+    downloadBlobViaAnchor(blob, filename);
 }
 
 function downloadBlobViaAnchor(blob: Blob, filename: string): void {

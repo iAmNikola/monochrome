@@ -76,6 +76,8 @@ function usesNativePlaybackChallenge() {
 }
 
 async function solveNativePlaybackChallenge() {
+    // Without a connection the dialog would just sit there blank until it times out.
+    if (!navigator.onLine) throw new Error("You're offline. Only downloaded songs can be played.");
     const { registerPlugin } = await import('@capacitor/core');
     const playbackChallenge = registerPlugin('PlaybackChallenge');
     const result = await playbackChallenge.requestToken();
@@ -121,8 +123,7 @@ async function solveFramedChallenge() {
         return await new Promise((resolve, reject) => {
             timer = setTimeout(() => reject(new Error('challenge timed out')), 60000);
             onMessage = (e) => {
-                const fromBundled =
-                    e.origin === location.origin || e.origin === 'null' || e.origin === '';
+                const fromBundled = e.origin === location.origin || e.origin === 'null' || e.origin === '';
                 if (e.origin !== CHALLENGE_ORIGIN && !fromBundled) return;
                 const d = e.data;
                 if (!d || d.type !== 'monochrome-challenge') return;

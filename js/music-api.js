@@ -4,8 +4,7 @@ import { musicProviderSettings, contentBlockingSettings } from './storage.js';
 import { listenStream, resolveCatalogId } from './source-picker.js';
 import { ensurePlaybackSession } from './playback-session.js';
 import { TRACKS_API_BASE_URL, tracksStreamerAPI, extractTracksSuggestions, isSourceId } from './tracks-api.js';
-import { offlineStreamInfo, offlineCoverUrl } from './offline.js';
-import { peekAndroidLibraryCoverUrl, peekAndroidLibraryStreamInfo, ensureAndroidLibraryInit } from './android-library.ts';
+import { offlineStreamInfo, offlineCoverUrl, offlineReady } from './offline.js';
 import { COVER_PLACEHOLDER } from './covers.js';
 import { DeezerRecommendations } from './deezer-recs.js';
 
@@ -333,14 +332,9 @@ export class MusicAPI {
     }
 
     async getStreamUrl(id, quality, options = {}) {
+        await offlineReady();
         const local = offlineStreamInfo(id) || offlineStreamInfo(options?.track?.id);
         if (local) return local;
-        ensureAndroidLibraryInit();
-        const cached =
-            peekAndroidLibraryStreamInfo(id) ||
-            peekAndroidLibraryStreamInfo(options?.track?.id) ||
-            peekAndroidLibraryStreamInfo(options?.track?.tracksTrackId);
-        if (cached) return cached;
         let track = options?.track || this.getCachedTracksTrack(id);
 
         if (!track && (this.isTracksId(id) || /^\d{17,20}$/.test(String(id)))) {
@@ -379,7 +373,7 @@ export class MusicAPI {
     }
 
     getCoverUrl(id, size = '320') {
-        return offlineCoverUrl(id) || peekAndroidLibraryCoverUrl(id) || this.getRemoteCoverUrl(id, size);
+        return offlineCoverUrl(id) || this.getRemoteCoverUrl(id, size);
     }
 
     getRemoteCoverUrl(id, size = '320') {

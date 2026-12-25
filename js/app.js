@@ -43,6 +43,7 @@ import { initAnalytics } from './analytics.js';
 import { parseJSPF, parseXSPF, parseXML, parseM3U, parseDynamicCSV, importToLibrary } from './playlist-importer.js';
 import { generateFullCSV, generateFullJSON } from './playlist-generator.js';
 import { modernSettings } from './ModernSettings.js';
+import { isAndroidNative as isAndroidShell } from './native-shell.ts';
 import {
     initOffline,
     offlineSupported,
@@ -475,10 +476,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (isAndroidNative()) {
         const crossfade = document.getElementById('audio-player-crossfade');
         crossfade?.removeAttribute('crossorigin');
-        const { initAndroidLibrary, pruneAndroidLibrary } = await import('./android-library.ts');
-        void initAndroidLibrary()
-            .catch(() => {})
-            .then(() => pruneAndroidLibrary());
+        const { pruneAndroidLibrary } = await import('./android-library.ts');
+        void pruneAndroidLibrary().catch((e) => console.warn('[offline] prune failed', e));
     }
 
     // Initialize tracker
@@ -509,9 +508,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         try {
             const { isAndroidNative } = await import('./native-shell.ts');
             if (isAndroidNative()) {
-                const { androidMusicFolderSelected, scanAndroidMusicFolder } = await import(
-                    './android-local-music.ts'
-                );
+                const { androidMusicFolderSelected, scanAndroidMusicFolder } = await import('./android-local-music.ts');
                 if (!(await androidMusicFolderSelected())) return;
                 const scanned = await scanAndroidMusicFolder();
                 window.localFilesCache = scanned.sort((a, b) =>
@@ -2402,9 +2399,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             try {
                 const { isAndroidNative } = await import('./native-shell.ts');
                 if (isAndroidNative()) {
-                    const { pickAndroidMusicFolder, scanAndroidMusicFolder } = await import(
-                        './android-local-music.ts'
-                    );
+                    const { pickAndroidMusicFolder, scanAndroidMusicFolder } = await import('./android-local-music.ts');
                     const btn = document.getElementById('select-local-folder-btn');
                     const btnText = document.getElementById('select-local-folder-text');
                     if (btn) {
@@ -2419,9 +2414,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     if (btnText) btnText.textContent = 'Scanning...';
                     else if (btn) btn.textContent = 'Scanning...';
                     window.localFilesCache = await scanAndroidMusicFolder();
-                    window.localFilesCache.sort((a, b) =>
-                        (a.artist?.name || '').localeCompare(b.artist?.name || '')
-                    );
+                    window.localFilesCache.sort((a, b) => (a.artist?.name || '').localeCompare(b.artist?.name || ''));
                     UIRenderer.instance.renderLibraryPage();
                     if (btn) {
                         btn.disabled = false;
@@ -2604,6 +2597,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         e.preventDefault();
         const query = searchInput.value.trim();
         if (!query) return;
+
+        // A suggestion request still in flight would otherwise reopen the dropdown over the results.
+        loadSearchSuggestions.cancel();
+        suggestionsAbortController?.abort();
+        if (isAndroidShell()) searchInput.blur();
 
         if (!handleExternalLink(query)) {
             UIRenderer.instance.addToSearchHistory(query);
@@ -3123,7 +3121,7 @@ async function sharePlaylistLink(id) {
 function showDownloadChoiceMenu(menu, anchorEl, track, run, labels = null) {
     const fileLi = menu.querySelector('[data-choice="file"]');
     const offlineLi = menu.querySelector('[data-choice="offline"]');
-    if (fileLi) fileLi.textContent = labels?.file || 'Download file';
+    if (fileLi) fileLi.textContent = labels?.file || (isAndroidShell() ? 'Save file to Music folder' : 'Download file');
     if (offlineLi) {
         offlineLi.textContent =
             labels?.offline ||

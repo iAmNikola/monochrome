@@ -1,64 +1,57 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { isAndroidNative } from './native-shell';
 
 type LocalMusicPlugin = {
     pickFolder: () => Promise<{ uri?: string }>;
-    scanFolder: () => Promise<{ tracks?: AndroidLocalTrack[]; uri?: string }>;
+    scanFolder: () => Promise<{ tracks?: ScannedTrack[]; uri?: string }>;
     hasFolder: () => Promise<{ selected: boolean; uri?: string }>;
 };
 
-export type AndroidLocalTrack = {
+type ScannedTrack = {
     id: string;
     title: string;
-    audioUrl: string;
-    isLocal: boolean;
-    duration?: number;
-    artist?: { name: string };
-    album?: { title: string };
+    artist: string;
+    album: string;
+    duration: number;
+    contentUri: string;
+    coverPath?: string;
 };
 
-let plugin: LocalMusicPlugin | null | undefined;
-
-async function getPlugin(): Promise<LocalMusicPlugin | null> {
-    if (plugin !== undefined) {
-        return plugin;
-    }
-    if (!isAndroidNative()) {
-        plugin = null;
-        return null;
-    }
-    try {
-        const { registerPlugin } = await import('@capacitor/core');
-        plugin = registerPlugin<LocalMusicPlugin>('LocalMusic');
-        return plugin;
-    } catch {
-        plugin = null;
-        return null;
-    }
+/** Same shape readTrackMetadata() produces on the web, minus the File object. */
+function toTrack(t: ScannedTrack) {
+    const artist = { name: t.artist };
+    return {
+        id: t.id,
+        title: t.title,
+        artist,
+        artists: [artist],
+        album: {
+            title: t.album,
+            artist,
+            cover: t.coverPath ? Capacitor.convertFileSrc(t.coverPath) : 'assets/appicon.png',
+        },
+        duration: t.duration,
+        isLocal: true,
+        // The WebView can't open content:// directly; Capacitor serves it from the app's own origin.
+        audioUrl: Capacitor.convertFileSrc(t.contentUri),
+    };
 }
 
+export type AndroidLocalTrack = ReturnType<typeof toTrack>;
+
+// Never return a plugin from an async function: awaiting the proxy calls a native "then()" and throws.
+const localMusic = registerPlugin<LocalMusicPlugin>('LocalMusic');
+
 export async function pickAndroidMusicFolder(): Promise<string | null> {
-    const p = await getPlugin();
-    if (!p) {
-        return null;
-    }
-    const result = await p.pickFolder();
-    return result.uri ?? null;
+    if (!isAndroidNative()) return null;
+    return (await localMusic.pickFolder()).uri ?? null;
 }
 
 export async function scanAndroidMusicFolder(): Promise<AndroidLocalTrack[]> {
-    const p = await getPlugin();
-    if (!p) {
-        return [];
-    }
-    const result = await p.scanFolder();
-    return Array.isArray(result.tracks) ? result.tracks : [];
+    if (!isAndroidNative()) return [];
+    return ((await localMusic.scanFolder()).tracks ?? []).map(toTrack);
 }
 
 export async function androidMusicFolderSelected(): Promise<boolean> {
-    const p = await getPlugin();
-    if (!p) {
-        return false;
-    }
-    const result = await p.hasFolder();
-    return !!result.selected;
+    return isAndroidNative() && (await localMusic.hasFolder()).selected;
 }

@@ -1,4 +1,5 @@
 import { triggerDownload } from './download-utils';
+import { exportToMusicFolder } from './offline-backend.js';
 
 export interface WriterEntry {
     name: string;
@@ -49,6 +50,18 @@ class SequentialFileWriter implements IBulkDownloadWriter {
 const sequentialFileWriter = new SequentialFileWriter();
 
 export { sequentialFileWriter as SequentialFileWriter };
+
+/** Android: songs go to Music/Monochrome/<folder>. Shared storage takes no sidecar files there. */
+export class MusicFolderWriter implements IBulkDownloadWriter {
+    async write(files: AsyncIterable<WriterEntry>): Promise<void> {
+        for await (const { name, input } of files) {
+            if (!(input instanceof Blob) || !/^(audio|video)\//.test(input.type)) continue;
+            const parts = name.split('/').filter(Boolean);
+            const filename = parts.pop();
+            if (filename) await exportToMusicFolder(input, filename, parts.join('/'));
+        }
+    }
+}
 
 export class ZipStreamWriter implements IBulkDownloadWriter {
     constructor(private readonly suggestedFilename: string) {}

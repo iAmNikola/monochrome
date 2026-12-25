@@ -1,4 +1,6 @@
 import { isAndroidNative } from './native-shell';
+import { androidAutoCacheEnabled, setAndroidAutoCacheEnabled } from './android-library';
+import { convertsLosslessDownloads } from './offline.js';
 
 const ANDROID_STREAMING_NOTE =
     'On this Android app, catalog streams play through the built-in player without Web Audio effects. Volume and replay gain still apply. Equalizer, crossfade, and visualizers apply on desktop/web or for some local files.';
@@ -25,9 +27,33 @@ function hideSettingItem(controlId: string) {
     if (item instanceof HTMLElement) item.style.display = 'none';
 }
 
+function bindToggle(id: string, checked: boolean, onChange: (checked: boolean) => void) {
+    const toggle = document.getElementById(id) as HTMLInputElement | null;
+    if (!toggle) return;
+    toggle.checked = checked;
+    toggle.addEventListener('change', () => onChange(toggle.checked));
+}
+
+function setUpDownloadSettings() {
+    document.querySelectorAll<HTMLElement>('[data-android-only]').forEach((el) => {
+        el.style.display = '';
+    });
+    bindToggle('offline-convert-toggle', convertsLosslessDownloads(), (on) =>
+        localStorage.setItem('offline-convert-lossless', String(on))
+    );
+    bindToggle('android-auto-cache-toggle', androidAutoCacheEnabled(), setAndroidAutoCacheEnabled);
+
+    // Files always go to the shared Music folder here, so the desktop save options do nothing.
+    hideSettingItem('bulk-download-method');
+    const saveFile = document.querySelector('#context-menu li[data-action="download"]');
+    if (saveFile) saveFile.textContent = 'Save file to Music folder';
+}
+
 /** Android-only UI clarity: keep features in the build, explain what works on device. */
 export function improveAndroidShellUi() {
     if (!isAndroidNative()) return;
+
+    setUpDownloadSettings();
 
     disableControl('crossfade-toggle');
     disableControl('crossfade-duration');

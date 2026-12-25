@@ -1,43 +1,13 @@
-import { isAndroidNative } from './native-shell';
+import { registerPlugin } from '@capacitor/core';
 
 type FfmpegPlugin = {
-    transcodeToMp3: (opts: {
-        inputPath: string;
-        outputPath: string;
-        bitrateKbps?: number;
-    }) => Promise<{ outputPath?: string }>;
+    transcodeToMp3: (opts: { inputPath: string; outputPath: string; bitrateKbps: number }) => Promise<unknown>;
 };
 
-let plugin: FfmpegPlugin | null | undefined;
+// Never return a plugin from an async function: awaiting the proxy calls a native "then()" and throws.
+const ffmpeg = registerPlugin<FfmpegPlugin>('MonochromeFfmpeg');
 
-async function getFfmpegPlugin(): Promise<FfmpegPlugin | null> {
-    if (plugin !== undefined) {
-        return plugin;
-    }
-    if (!isAndroidNative()) {
-        plugin = null;
-        return null;
-    }
-    try {
-        const { registerPlugin } = await import('@capacitor/core');
-        plugin = registerPlugin<FfmpegPlugin>('MonochromeFfmpeg');
-        return plugin;
-    } catch {
-        plugin = null;
-        return null;
-    }
-}
-
-/** On-device FLAC (etc.) → MP3 via native FFmpegKit. */
-export async function transcodeFileToMp3(
-    inputPath: string,
-    outputPath: string,
-    bitrateKbps = 192
-): Promise<string> {
-    const ff = await getFfmpegPlugin();
-    if (!ff) {
-        throw new Error('Native FFmpeg not available');
-    }
-    const result = await ff.transcodeToMp3({ inputPath, outputPath, bitrateKbps });
-    return result.outputPath || outputPath;
+/** On-device FLAC/WAV to MP3 via native FFmpegKit. Paths are absolute. */
+export async function transcodeFileToMp3(inputPath: string, outputPath: string, bitrateKbps = 192): Promise<void> {
+    await ffmpeg.transcodeToMp3({ inputPath, outputPath, bitrateKbps });
 }

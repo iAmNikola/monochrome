@@ -5,7 +5,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
-import android.os.Build;
 import androidx.activity.result.ActivityResult;
 import androidx.documentfile.provider.DocumentFile;
 import com.getcapacitor.JSArray;
@@ -15,13 +14,25 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.File;
+import java.io.IOException;
+import java.util.Arrays;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 @CapacitorPlugin(name = "LocalMusic")
 public class LocalMusicPlugin extends Plugin {
 
     private static final String PREFS = "monochrome_local_music";
     private static final String TREE_KEY = "tree_uri";
+
+    private final ExecutorService scanner = Executors.newSingleThreadExecutor();
+
+    @Override
+    protected void handleOnDestroy() {
+        scanner.shutdownNow();
+    }
 
     private SharedPreferences prefs() {
         return getContext().getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
@@ -78,36 +89,27 @@ public class LocalMusicPlugin extends Plugin {
             call.reject("Saved folder is no longer accessible", "NO_FOLDER");
             return;
         }
-        JSArray tracks = new JSArray();
-        scanDir(root, tracks, 0);
-        JSObject out = new JSObject();
-        out.put("tracks", tracks);
-        out.put("uri", tree);
-        call.resolve(out);
+        // Reading tags from hundreds of files takes a while; keep other plugins responsive.
+        scanner.execute(() -> {
+            try {
+                JSArray tracks = new JSArray();
+                scanDir(root, tracks);
+                call.resolve(new JSObject().put("tracks", tracks).put("uri", tree));
+            } catch (RuntimeException e) {
+                call.reject("Could not scan the music folder", e);
+            }
+        });
     }
 
-    private int scanDir(DocumentFile dir, JSArray tracks, int counter) {
-        DocumentFile[] children = dir.listFiles();
-        if (children == null) {
-            return counter;
-        }
-        for (DocumentFile child : children) {
-            if (child.isDirectory()) {
-                counter = scanDir(child, tracks, counter);
-                continue;
-            }
-            if (!child.isFile()) {
-                continue;
-            }
+    private void scanDir(DocumentFile dir, JSArray tracks) {
+        for (DocumentFile child : dir.listFiles()) {
             String name = child.getName();
-            if (name == null || !isAudioName(name)) {
-                continue;
+            if (child.isDirectory()) {
+                scanDir(child, tracks);
+            } else if (name != null && isAudioName(name)) {
+                tracks.put(metaFor(child.getUri(), name));
             }
-            Uri uri = child.getUri();
-            JSObject track = metaFor(uri, name, counter++);
-            tracks.put(track);
         }
-        return counter;
     }
 
     private static boolean isAudioName(String name) {
@@ -119,52 +121,59 @@ public class LocalMusicPlugin extends Plugin {
             || lower.endsWith(".ogg");
     }
 
-    private JSObject metaFor(Uri uri, String filename, int index) {
+    private JSObject metaFor(Uri uri, String filename) {
         String title = stripExt(filename);
         String artist = "Unknown Artist";
         String album = "Unknown Album";
-        long durationMs = 0;
+        double seconds = 0;
+        String cover = null;
+        String id = Integer.toHexString(uri.toString().hashCode());
         MediaMetadataRetriever mmr = new MediaMetadataRetriever();
         try {
             mmr.setDataSource(getContext(), uri);
-            String metaTitle = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
-            String metaArtist = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST);
-            String metaAlbum = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM);
-            String dur = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
-            if (metaTitle != null && !metaTitle.isBlank()) title = metaTitle;
-            if (metaArtist != null && !metaArtist.isBlank()) artist = metaArtist;
-            if (metaAlbum != null && !metaAlbum.isBlank()) album = metaAlbum;
-            if (dur != null) {
-                try {
-                    durationMs = Long.parseLong(dur);
-                } catch (NumberFormatException ignored) {
-                    durationMs = 0;
-                }
-            }
-        } catch (Exception ignored) {
-            /* keep filename fallbacks */
+            title = tag(mmr, MediaMetadataRetriever.METADATA_KEY_TITLE, title);
+            artist = tag(mmr, MediaMetadataRetriever.METADATA_KEY_ARTIST, artist);
+            album = tag(mmr, MediaMetadataRetriever.METADATA_KEY_ALBUM, album);
+            seconds = Long.parseLong(tag(mmr, MediaMetadataRetriever.METADATA_KEY_DURATION, "0")) / 1000.0;
+            cover = saveCover(mmr.getEmbeddedPicture());
+        } catch (RuntimeException ignored) {
+            // Unreadable tags: the filename still makes a usable entry.
         } finally {
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    mmr.release();
-                }
+                mmr.release();
             } catch (Exception ignored) {
-                /* ignore */
+                // Nothing left to clean up.
             }
         }
-        JSObject track = new JSObject();
-        track.put("id", "local-android-" + index + "-" + filename.replaceAll("[^a-zA-Z0-9._-]", "_"));
-        track.put("title", title);
-        track.put("audioUrl", uri.toString());
-        track.put("isLocal", true);
-        track.put("duration", durationMs);
-        JSObject artistObj = new JSObject();
-        artistObj.put("name", artist);
-        track.put("artist", artistObj);
-        JSObject albumObj = new JSObject();
-        albumObj.put("title", album);
-        track.put("album", albumObj);
-        return track;
+        return new JSObject()
+            .put("id", "local-android-" + id)
+            .put("title", title)
+            .put("contentUri", uri.toString())
+            .put("coverPath", cover)
+            .put("duration", seconds)
+            .put("artist", artist)
+            .put("album", album);
+    }
+
+    private static String tag(MediaMetadataRetriever mmr, int key, String fallback) {
+        String value = mmr.extractMetadata(key);
+        return value == null || value.trim().isEmpty() ? fallback : value;
+    }
+
+    /** Named by content, so an album's tracks share one file and rescans reuse it. */
+    private String saveCover(byte[] image) {
+        if (image == null || image.length == 0) return null;
+        File dir = new File(getContext().getCacheDir(), "local-covers");
+        File file = new File(dir, Integer.toHexString(Arrays.hashCode(image)) + ".img");
+        if (file.isFile()) return file.getAbsolutePath();
+        //noinspection ResultOfMethodCallIgnored
+        dir.mkdirs();
+        try {
+            MonochromeLibraryPlugin.writeAtomically(file, image);
+            return file.getAbsolutePath();
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     private static String stripExt(String name) {

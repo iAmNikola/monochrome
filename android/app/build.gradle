@@ -54,6 +54,8 @@ dependencies {
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
     implementation 'dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.7'
+    // ffmpeg-kit needs this at runtime but doesn't declare it; without it the app crashes on first use.
+    implementation 'com.arthenica:smart-exception-java:0.2.1'
     implementation 'androidx.work:work-runtime:2.9.1'
 }
 
