@@ -6,10 +6,8 @@ Every Android APK must be **signed**. You do **not** need a Play Store upload ke
 
 GitHub Actions builds:
 
-- `Monochrome-<version>.apk` — **release** build type, signed with the **standard Android debug certificate** (embedded in CI/local Gradle).
-- `Monochrome-<version>-debug.apk` — explicit debug variant (same debug cert).
-
-Both install the same way on a Pixel or any Android 7+ device.
+- `Monochrome-<version>.apk` — the one to install. Tagged releases after `v2.5.1-android.11` are signed with one permanent key, so they install as updates.
+- `Monochrome-<version>-debug.apk` — for debugging. Signed with a throwaway key that differs in every build, so it can't update another install.
 
 ## Install on Google Pixel 9
 
@@ -38,6 +36,8 @@ Use `-r` to replace an existing install.
 Install a newer APK over the old one (`adb install -r` or tap the new file).  
 `applicationId` stays `st.monochrome.app`, so data in app-private storage is kept.
 
+Releases up to `v2.5.1-android.11` each had a different key. Moving from one of those needs a last uninstall, which deletes the app's data.
+
 ## Local build (NixOS)
 
 ```bash
@@ -54,6 +54,6 @@ APK output:
 
 First `nix-shell` (full `shell.nix`) downloads the Android SDK and accepts Google’s license via `android_sdk.accept_license` in the flake import.
 
-## Security note
+## Signing key
 
-Debug-signed APKs are fine for **personal use**. Do not publish them to strangers as “official” builds if you later move to a private release key — users would need to uninstall before switching certificates.
+The release workflow reads two repository secrets: `ANDROID_KEYSTORE_BASE64` (a PKCS12 keystore with the alias `monochrome`) and `ANDROID_KEYSTORE_PASSWORD`. Tagged builds fail without the keystore. Never commit the key, and keep a backup: if it is lost, every later release needs an uninstall.
