@@ -24,9 +24,16 @@ Applies to the sideload **Android APK** (`st.monochrome.app`), not the desktop w
 - **Settings → Audio** — crossfade and device sync are labeled and disabled where they do not apply; EQ/visualizer notes explain streaming limits.
 - Header **account** menu explains local-first use and links to Settings (no Monochrome cloud login on Android).
 
+## Downloads and offline playback
+
+- **Library → Downloaded** uses the same `js/offline.js` as desktop; `js/offline-backend.js` maps it to the `MonochromeLibrary` plugin. Files live in app-private storage and are deleted when the app is uninstalled.
+- Lossless downloads are converted to **MP3 192 kbps** with tags and cover. Turn this off in Settings to keep the original file.
+- Tracks are also **cached after a full play**. Cached tracks not played for 90 days are removed; tracks you downloaded yourself are kept.
+- **Save file to Music folder** writes a normal file to `Music/Monochrome/`, visible to other apps.
+- Without a connection only downloaded, cached and local tracks play.
+
 ## Not on Android shell yet
 
 - Monochrome cloud accounts and cross-device sync.
-- Desktop **offline.js** (Tauri) — native download library is separate work.
 
 See [ANDROID-ROADMAP.md](ANDROID-ROADMAP.md).

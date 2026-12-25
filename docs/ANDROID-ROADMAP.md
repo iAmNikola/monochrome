@@ -1,7 +1,7 @@
 # Monochrome Android — implementation roadmap
 
 **Owner:** Agent-led implementation on fork `iAmNikola/monochrome`  
-**Last updated:** 2025-12-18  
+**Last updated:** 2026-12-25  
 **Status:** Active — phases executed in order unless noted as parallel-safe.
 
 This document is the single source of truth for turning Monochrome into a **sideloadable Android APK**, built on **GitHub-hosted Actions runners**, published to the repo **Releases** tab, with **local-first** playback/downloads and **Last.fm scrobbling**. No Monochrome cloud accounts; no server-side user data storage beyond streaming APIs and Last.fm.
@@ -27,6 +27,8 @@ This document is the single source of truth for turning Monochrome into a **side
 ---
 
 ## Current codebase snapshot (baseline)
+
+> Historical: this describes the repo before the work started. See the progress log for the current state.
 
 - **Stack:** Vite 7 SPA + PWA; Capacitor **8.x** dependencies already in `package.json` (`@capacitor/android`, `@capgo/capacitor-media-session`, etc.).
 - **Missing:** No `capacitor.config.*`, no `android/` Gradle project in repo (must be generated and committed).
@@ -164,11 +166,11 @@ Alternative considered: **FFmpegX-Android** / **AndroidAudioConverter** — reje
 
 ### Phase 3 — Native download storage + `AndroidDownload` bridge
 
-- [ ] Capacitor plugin **`MonochromeStorage`**: `saveFile`, `deleteFile`, `listLibrary`, `getPlayableUri`, `readIndex`, `writeIndex`.
-- [ ] Replace base64 `AndroidDownload.saveDownload` with streaming save (avoid OOM on large FLAC).
-- [ ] Port indexing model from `offline.js` (track metadata, cover filenames, collections).
-- [ ] Hook `downloads.js` completion path to call native storage when `Capacitor.isNativePlatform()`.
-- [ ] Player resolves offline URLs for downloaded tracks.
+- [x] Capacitor plugin **`MonochromeLibrary`** (index, chunked writes, delete, export to `Music/`).
+- [x] Replace `AndroidDownload.saveDownload` with chunked writes (avoid OOM on large FLAC); the old plugin is gone.
+- [x] Use `offline.js` itself on Android through `offline-backend.js`.
+- [x] `downloads.js` saves to the shared Music folder.
+- [x] Player resolves offline URLs for downloaded tracks.
 
 **Depends on:** Phase 1.  
 **Parallel with:** Phase 4 (FFmpeg) after plugin scaffold exists.
@@ -177,9 +179,9 @@ Alternative considered: **FFmpegX-Android** / **AndroidAudioConverter** — reje
 
 ### Phase 4 — On-device transcode (MP3 192k)
 
-- [ ] Gradle: `implementation 'dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.7'`
+- [x] Gradle: `ffmpeg-kit-full:8.1.7` plus `com.arthenica:smart-exception-java`, which it needs but doesn't declare.
 - [ ] Plugin **`MonochromeFfmpeg`**: async transcode with progress events to JS.
-- [ ] Download pipeline: if source is lossless/large → transcode → delete temp FLAC.
+- [x] Download pipeline: if source is lossless/large → transcode → delete temp FLAC.
 - [ ] Add `FFMPEG_MP3_192` in `js/ffmpegFormats.ts`; Android default download quality = 192k MP3.
 - [ ] Unit/integration test: transcode fixture FLAC headless (Android instrumented or plugin JVM test with mocked kit if feasible).
 
@@ -201,8 +203,8 @@ Alternative considered: **FFmpegX-Android** / **AndroidAudioConverter** — reje
 
 ### Phase 6 — 90-day cleanup
 
-- [ ] Persist `lastPlayedAt` on index entries from `listening-tracker` when playing library downloads.
-- [ ] `WorkManager` `PruneDownloadsWorker` + JS-initiated prune on launch.
+- [x] Persist `lastPlayedAt` on index entries when playing library downloads.
+- [x] `WorkManager` `PruneLibraryWorker` (auto-cached tracks only) + JS-initiated prune on launch.
 - [ ] Settings: retention days default **90**.
 
 **Depends on:** Phase 3.
@@ -211,9 +213,9 @@ Alternative considered: **FFmpegX-Android** / **AndroidAudioConverter** — reje
 
 ### Phase 7 — SAF local music import
 
-- [ ] Plugin **`LocalMusic`**: pick folder, scan, return track list JSON.
-- [ ] Bridge to `app.js` / `metadata.js` local file flow when `showDirectoryPicker` unavailable.
-- [ ] Playback via same URI helper as downloads.
+- [x] Plugin **`LocalMusic`**: pick folder, scan, return track list JSON.
+- [x] Bridge to `app.js` / `metadata.js` local file flow when `showDirectoryPicker` unavailable.
+- [x] Playback via same URI helper as downloads.
 
 **Depends on:** Phase 3.
 
@@ -241,6 +243,10 @@ Alternative considered: **FFmpegX-Android** / **AndroidAudioConverter** — reje
 | Phase 7 SAF | Phase 8 UI gates | Beta release |
 
 ---
+
+## Automated UI test
+
+`. scripts/android-env.sh && bun run android:install && bun run android:e2e` drives the debug APK on an emulator or phone: search, streaming, media notification, caching, download, airplane-mode playback, export, pruning and local folders. It **clears the app's data and deletes `Music/Monochrome`** on that device. The service is replaced by fixtures, so the Turnstile check and real streams still need a person.
 
 ## Manual QA checklist (pre-release)
 
@@ -271,6 +277,7 @@ Alternative considered: **FFmpegX-Android** / **AndroidAudioConverter** — reje
 
 | Date | Phase | Notes |
 |------|-------|-------|
+| 2026-12-25 | 3, 4, 6, 7 | Synced with upstream; `offline.js` runs on Android; fixed FFmpeg crash on every lossless download; UI test suite |
 | 2025-12-18 | 1–2 | Capacitor android tree, BackgroundAudio + AndroidDownload plugins, debug-signed release CI |
 | 2025-12-18 | 0 | Roadmap + `shell.nix` + `shell-web.nix` (Node 22, Bun, JDK 21, Android SDK) |
 | 2025-12-18 | — | Roadmap created from codebase audit + Last.fm / Capacitor CI / FFmpegKit research |
