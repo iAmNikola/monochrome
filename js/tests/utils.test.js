@@ -17,6 +17,7 @@ vi.mock('../storage.js', () => ({
     coverArtSizeSettings: { getSize: vi.fn(() => '1280') },
     trackDateSettings: { useAlbumYear: vi.fn(() => false) },
     binauralDspSettings: {},
+    exclusiveModeSettings: {},
 }));
 
 describe('utils.js', () => {

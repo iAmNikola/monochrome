@@ -16,6 +16,11 @@ vi.mock('../api.js', () => {
     };
 });
 
+vi.mock('../playback-session.js', async (original) => ({
+    ...(await original()),
+    ensurePlaybackSession: vi.fn().mockResolvedValue('test-session'),
+}));
+
 // Provide localStorage polyfill for node test environment
 if (typeof globalThis.localStorage === 'undefined') {
     const store = new Map();
