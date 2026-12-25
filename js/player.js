@@ -23,7 +23,7 @@ import { audioContextManager } from './audio-context.js';
 import { isIos, isSafari } from './platform-detection.js';
 import { isAndroidNative } from './native-shell.ts';
 import { touchAndroidLibraryPlay } from './android-library.ts';
-import { isNativeAudio, nativizeMediaElement } from './native-audio.js';
+import { isNativeAudio, nativizeMediaElement, isExclusiveActive } from './native-audio.js';
 import { db } from './db.js';
 import { getProxyUrl } from './proxy-utils.js';
 import { getReplayGainScale } from './replay-gain.js';
@@ -301,10 +301,12 @@ export class Player {
 
     getEffectiveVolume(rgValues = null) {
         const mode = replayGainSettings.getMode(); // 'off', 'track', 'album'
-        const scale = getReplayGainScale(rgValues, {
-            mode,
-            preampDb: replayGainSettings.getPreamp(),
-        });
+        const scale = isExclusiveActive()
+            ? 1
+            : getReplayGainScale(rgValues, {
+                  mode,
+                  preampDb: replayGainSettings.getPreamp(),
+              });
 
         // Apply exponential volume curve if enabled
         const curvedVolume = exponentialVolumeSettings.applyCurve(this.userVolume);
@@ -1497,14 +1499,16 @@ export class Player {
         return true;
     }
 
-    reportUnavailable(track, error) {
+    reportUnavailable(track, error, playback = false) {
         if (!track || track.isLocal) return;
         if (this.midPlayRecovery?.id === track.id && this.recoverMidPlay(this.activeElement, 'Retry failed')) return;
         const now = Date.now();
         if (this.lastUnavailable?.id === track.id && now - this.lastUnavailable.at < 30000) return;
         this.lastUnavailable = { id: track.id, at: now };
         const title = track.title ? `"${track.title}"` : 'This track';
-        const message = `${title} isn't available from any source right now.`;
+        const message = playback
+            ? `${title} couldn't be played on this device (${error?.message || 'playback error'}).`
+            : `${title} isn't available from any source right now.`;
         import('./downloads.js')
             .then(({ showNotification }) => showNotification(message, { type: 'error', reportIssue: true, error }))
             .catch(() => {});

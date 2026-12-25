@@ -43,7 +43,9 @@ import {
     devModeSettings,
     serverDisruptionSettings,
     sourceLockSettings,
+    exclusiveModeSettings,
 } from './storage.js';
+import { isWindowsDesktop, setExclusiveMode, getOutputStatus } from './native-audio.js';
 import { audioContextManager, getPresetsForBandCount } from './audio-context.js';
 import { deviceConnect, connectSettings, defaultDeviceName } from './device-connect.js';
 import { calculateBiquadResponse, interpolate, getNormalizationOffset, runAutoEqAlgorithm } from './autoeq-engine.js';
@@ -5968,6 +5970,57 @@ export async function initializeSettings(scrobbler, player, api, ui) {
         });
     }
 
+    const preferSyncToggle = document.getElementById('lyrics-prefer-sync-toggle');
+    if (preferSyncToggle) {
+        preferSyncToggle.checked = lyricsSettings.preferBestSync();
+        preferSyncToggle.addEventListener('change', (e) => lyricsSettings.setPreferBestSync(e.target.checked));
+    }
+
+    const providerList = document.getElementById('lyrics-provider-order');
+    if (providerList) {
+        const names = Object.fromEntries(lyricsSettings.PROVIDERS);
+        const render = () => {
+            const order = lyricsSettings.getProviderOrder();
+            providerList.replaceChildren(
+                ...order.map((key, i) => {
+                    const li = document.createElement('li');
+                    const label = document.createElement('span');
+                    label.textContent = names[key];
+                    const btn = (dir, text, title, disabled) => {
+                        const b = document.createElement('button');
+                        b.type = 'button';
+                        b.className = 'lyrics-provider-move';
+                        b.textContent = text;
+                        b.title = title;
+                        b.setAttribute('aria-label', `${title}: ${names[key]}`);
+                        b.disabled = disabled;
+                        b.dataset.index = i;
+                        b.dataset.dir = dir;
+                        return b;
+                    };
+                    li.append(label, btn(-1, '↑', 'Move up', i === 0), btn(1, '↓', 'Move down', i === order.length - 1));
+                    return li;
+                })
+            );
+        };
+        providerList.addEventListener('click', (e) => {
+            const b = e.target.closest('.lyrics-provider-move');
+            if (!b || b.disabled) return;
+            const order = lyricsSettings.getProviderOrder();
+            const i = Number(b.dataset.index);
+            const j = i + Number(b.dataset.dir);
+            [order[i], order[j]] = [order[j], order[i]];
+            lyricsSettings.setProviderOrder(order);
+            render();
+            providerList.querySelector(`[data-index="${j}"][data-dir="${b.dataset.dir}"]:not(:disabled)`)?.focus();
+        });
+        document.getElementById('lyrics-provider-reset')?.addEventListener('click', () => {
+            localStorage.removeItem(lyricsSettings.PROVIDER_ORDER);
+            render();
+        });
+        render();
+    }
+
     // Romaji Lyrics Toggle
     const romajiLyricsToggle = document.getElementById('romaji-lyrics-toggle');
     if (romajiLyricsToggle) {
@@ -6050,6 +6103,8 @@ export async function initializeSettings(scrobbler, player, api, ui) {
             window.dispatchEvent(new CustomEvent('waveform-update'));
         });
     }
+
+    initializeExclusiveMode(player);
 
     const crossfadeToggle = document.getElementById('crossfade-toggle');
     const crossfadeDuration = document.getElementById('crossfade-duration');
@@ -7043,6 +7098,122 @@ export async function initializeSettings(scrobbler, player, api, ui) {
 
     // Blocked Content Management
     initializeBlockedContentManager();
+}
+
+const EXCLUSIVE_LOCKED_INPUTS = [
+    'crossfade-toggle',
+    'crossfade-duration',
+    'silence-removal-toggle',
+    'playback-speed-slider',
+    'preserve-pitch-toggle',
+    'replay-gain-mode',
+    'replay-gain-preamp',
+    'mono-audio-toggle',
+    'binaural-dsp-toggle',
+    'equalizer-enabled-toggle',
+];
+const EXCLUSIVE_LOCKED_CONTAINERS = ['binaural-dsp-container', 'equalizer-container'];
+
+const EXCLUSIVE_REASONS = {
+    busy: 'device busy',
+    'not-allowed': 'exclusive mode not allowed by the device',
+    format: 'format not supported',
+    unavailable: 'device unavailable',
+    stalled: 'device not responding',
+    resources: 'not enough system resources',
+    stream: 'stream error',
+};
+
+const formatKhz = (hz) => `${Number((hz / 1000).toFixed(1))} kHz`;
+
+function describeOutput(st) {
+    if (st.web) return { text: 'Shared/web playback', tone: 'warn' };
+    if (st.mode !== 'exclusive') {
+        const why = st.reason ? EXCLUSIVE_REASONS[st.reason] || st.reason : null;
+        return { text: why ? `Shared mode (${why})` : 'Shared mode', tone: why ? 'warn' : '' };
+    }
+    const rate = formatKhz(st.sampleRate);
+    const depth = st.format === 'float32' ? '32-bit float' : `${st.bits}-bit`;
+    let text;
+    let tone = 'warn';
+    if (st.bitPerfect) {
+        text = `Bit-perfect: ${st.srcBits || st.bits}-bit / ${rate}`;
+        tone = 'ok';
+    } else if (st.resampled) {
+        text = `Exclusive (resampled to ${rate})`;
+    } else if (!st.srcRate) {
+        text = `Exclusive: ${depth} / ${rate}`;
+        tone = 'ok';
+    } else {
+        const why =
+            st.lossless === false ? 'lossy source' : st.srcBits > st.bits ? `dithered to ${st.bits}-bit` : 'converted';
+        text = `Exclusive: ${depth} / ${rate} (not bit-perfect: ${why})`;
+    }
+    if (!st.hwVolume) text += ' · volume fixed at 100%';
+    return { text, tone };
+}
+
+function setExclusiveLock(locked) {
+    const items = new Set();
+    for (const id of EXCLUSIVE_LOCKED_INPUTS) {
+        const item = document.getElementById(id)?.closest('.setting-item');
+        if (item) items.add(item);
+    }
+    for (const id of EXCLUSIVE_LOCKED_CONTAINERS) {
+        const el = document.getElementById(id);
+        if (el) items.add(el);
+    }
+    for (const el of items) {
+        el.classList.toggle('exclusive-locked', locked);
+        el.inert = locked;
+        const info = el.classList.contains('setting-item') ? el.querySelector('.info') : null;
+        let note = info?.querySelector('.exclusive-locked-note');
+        if (locked && info && !note) {
+            note = document.createElement('span');
+            note.className = 'exclusive-locked-note';
+            note.textContent = 'Bypassed in exclusive mode for bit-perfect output';
+            info.appendChild(note);
+        } else if (!locked) {
+            note?.remove();
+        }
+    }
+}
+
+function initializeExclusiveMode(player) {
+    const item = document.getElementById('exclusive-mode-setting');
+    const toggle = document.getElementById('exclusive-mode-toggle');
+    const status = document.getElementById('exclusive-mode-status');
+    if (!isWindowsDesktop || !item || !toggle) return;
+    item.style.display = '';
+    toggle.checked = exclusiveModeSettings.isEnabled();
+    let wasExclusive = null;
+    const render = (st = getOutputStatus()) => {
+        const on = toggle.checked;
+        const { text, tone } = on ? describeOutput(st) : { text: '', tone: '' };
+        if (status) {
+            status.textContent = text;
+            status.classList.toggle('ok', tone === 'ok');
+            status.classList.toggle('warn', tone === 'warn');
+        }
+        const exclusive = on && st.exclusive;
+        setExclusiveLock(exclusive);
+        if (exclusive !== wasExclusive) {
+            wasExclusive = exclusive;
+            player?.applyReplayGain?.();
+        }
+    };
+    toggle.addEventListener('change', (e) => {
+        exclusiveModeSettings.setEnabled(e.target.checked);
+        if (status && e.target.checked) {
+            status.textContent = 'Opening exclusive output…';
+            status.classList.remove('ok', 'warn');
+        }
+        void setExclusiveMode(e.target.checked).then(() => {
+            if (!e.target.checked) render();
+        });
+    });
+    window.addEventListener('native-output', (e) => render(e.detail));
+    render();
 }
 
 function initializeFontSettings() {

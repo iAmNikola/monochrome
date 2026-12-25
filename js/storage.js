@@ -546,6 +546,59 @@ export const lyricsSettings = {
     setDownloadLyrics(enabled) {
         localStorage.setItem(this.DOWNLOAD_WITH_TRACKS, enabled ? 'true' : 'false');
     },
+
+    PROVIDER_ORDER: 'lyrics-provider-order',
+    PREFER_SYNC: 'lyrics-prefer-best-sync',
+    PROVIDERS: [
+        ['lrc.red', 'lrc.red'],
+        ['bini', 'BiniLyrics'],
+        ['spicy', 'Spicy Lyrics'],
+        ['unison', 'Unison'],
+        ['lyricsplus', 'LyricsPlus'],
+        ['lrclib', 'LRCLIB'],
+        ['genius', 'Genius'],
+    ],
+
+    getProviderOrder() {
+        const known = this.PROVIDERS.map(([k]) => k);
+        let saved = [];
+        try {
+            saved = JSON.parse(localStorage.getItem(this.PROVIDER_ORDER) || '[]');
+        } catch {}
+        const order = Array.isArray(saved) ? saved.filter((k, i) => known.includes(k) && saved.indexOf(k) === i) : [];
+        return [...order, ...known.filter((k) => !order.includes(k))];
+    },
+
+    setProviderOrder(order) {
+        localStorage.setItem(this.PROVIDER_ORDER, JSON.stringify(order));
+    },
+
+    preferBestSync() {
+        return localStorage.getItem(this.PREFER_SYNC) !== 'false';
+    },
+
+    setPreferBestSync(enabled) {
+        localStorage.setItem(this.PREFER_SYNC, enabled ? 'true' : 'false');
+    },
+
+    isProviderOrderCustom() {
+        const order = this.getProviderOrder();
+        return !this.preferBestSync() || this.PROVIDERS.some(([k], i) => order[i] !== k);
+    },
+
+    providerKey(label) {
+        const l = String(label || '')
+            .trim()
+            .toLowerCase();
+        if (!l || l === 'local') return null;
+        if (l === 'lrc.red') return 'lrc.red';
+        if (l.startsWith('spicy')) return 'spicy';
+        if (l.includes('bini')) return 'bini';
+        if (l.includes('unison')) return 'unison';
+        if (l.includes('lrclib')) return 'lrclib';
+        if (l.includes('genius')) return 'genius';
+        return 'lyricsplus';
+    },
 };
 
 export const backgroundSettings = {
@@ -867,6 +920,22 @@ export const crossfadeSettings = {
     setDuration(duration) {
         const safeDuration = Math.max(1, Math.min(12, Number(duration) || 5));
         localStorage.setItem(this.DURATION_KEY, String(safeDuration));
+    },
+};
+
+export const exclusiveModeSettings = {
+    STORAGE_KEY: 'exclusive-mode-enabled',
+
+    isEnabled() {
+        try {
+            return localStorage.getItem(this.STORAGE_KEY) === 'true';
+        } catch {
+            return false;
+        }
+    },
+
+    setEnabled(enabled) {
+        localStorage.setItem(this.STORAGE_KEY, enabled ? 'true' : 'false');
     },
 };
 
