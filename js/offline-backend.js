@@ -34,6 +34,9 @@ function tauriBackend() {
     };
 }
 
+/** Songs in the phone's shared Music folder are known by their content:// uri. */
+export const isShared = (file) => String(file).startsWith('content://');
+
 export function toBase64(blob) {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -66,8 +69,9 @@ function androidBackend() {
     let root = null;
     return {
         async open() {
-            const { root: dir, files, index: json } = await library().open();
+            const { root: dir, files, index: json, shared, sharedListed } = await library().open();
             root = dir;
+            this.canShare = shared;
             let index = null;
             if (json) {
                 try {
@@ -79,11 +83,16 @@ function androidBackend() {
                     return { index: null, files: [] };
                 }
             }
-            return { index, files: files.map((f) => [f.name, f.size]) };
+            const sizes = files.map((f) => [f.name, f.size]);
+            if (!sharedListed) {
+                // Shared storage couldn't be read this time; that doesn't mean the songs are gone.
+                for (const e of index?.tracks || []) if (isShared(e.file)) sizes.push([e.file, e.size]);
+            }
+            return { index, files: sizes };
         },
         audioName: (name) => `audio/${name}`,
         coverName: (name) => `covers/${name}`,
-        url: (file) => Capacitor.convertFileSrc(`${root}/${file}`),
+        url: (file) => Capacitor.convertFileSrc(isShared(file) ? file : `${root}/${file}`),
         writeIndex: (index) => library().writeIndex({ json: JSON.stringify(index) }),
         async save(name, blob) {
             const temp = await writeTemp(blob, 'part');
@@ -104,13 +113,15 @@ function androidBackend() {
                     .catch(() => {});
             }
         },
+        /** Copies a song to the phone's Music folder; the returned uri then takes the place of its name. */
+        share: (name, { folder, filename, mime }) => library().share({ path: name, folder, filename, mime }),
         remove: (names) => library().deleteFiles({ paths: names }),
         clear: () => library().clear(),
         setRetentionDays: (days) => library().setRetentionDays({ days }),
     };
 }
 
-/** Puts a file in the phone's shared Music/Monochrome folder, visible to other apps. */
+/** Puts a file that isn't part of the library (lyrics, exports) in a shared Monochrome folder. */
 export async function exportToMusicFolder(blob, filename, folder = '') {
     const path = await writeTemp(blob, 'part');
     const mime = blob.type || 'application/octet-stream';

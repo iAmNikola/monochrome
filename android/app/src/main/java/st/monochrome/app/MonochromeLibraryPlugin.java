@@ -1,8 +1,10 @@
 package st.monochrome.app;
 
 import android.content.ContentResolver;
+import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Context;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -138,14 +140,37 @@ public class MonochromeLibraryPlugin extends Plugin {
                     files.put(new JSObject().put("name", dir + "/" + f.getName()).put("size", f.length()));
                 }
             }
+            boolean shared = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q;
+            // Told apart from "no songs": a failed query must not make the web layer forget downloads.
+            boolean sharedListed = shared && listShared(files);
             File index = new File(root, "index.json");
             call.resolve(
                 new JSObject()
                     .put("root", root.getAbsolutePath())
+                    .put("shared", shared)
+                    .put("sharedListed", sharedListed)
                     .put("files", files)
                     .put("index", index.isFile() ? readText(index) : null)
             );
         });
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
+    private boolean listShared(JSArray files) {
+        Uri collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        String[] columns = { MediaStore.MediaColumns._ID, MediaStore.MediaColumns.SIZE };
+        String where = MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?";
+        String[] args = { Environment.DIRECTORY_MUSIC + "/Monochrome/%" };
+        try (Cursor c = getContext().getContentResolver().query(collection, columns, where, args, null)) {
+            if (c == null) return false;
+            while (c.moveToNext()) {
+                Uri uri = ContentUris.withAppendedId(collection, c.getLong(0));
+                files.put(new JSObject().put("name", uri.toString()).put("size", c.getLong(1)));
+            }
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     @PluginMethod
@@ -201,12 +226,25 @@ public class MonochromeLibraryPlugin extends Plugin {
         JSONArray paths = call.getArray("paths");
         onIo(call, "deleteFiles", () -> {
             for (int i = 0; paths != null && i < paths.length(); i++) {
-                File f = resolve(paths.optString(i, ""));
+                String path = paths.optString(i, "");
+                if (path.startsWith("content://" + MediaStore.AUTHORITY + "/")) {
+                    deleteShared(Uri.parse(path));
+                    continue;
+                }
+                File f = resolve(path);
                 //noinspection ResultOfMethodCallIgnored
                 f.delete();
             }
             call.resolve();
         });
+    }
+
+    private void deleteShared(Uri uri) {
+        try {
+            getContext().getContentResolver().delete(uri, null, null);
+        } catch (RuntimeException ignored) {
+            // Already gone, or left by an earlier install and no longer ours to delete.
+        }
     }
 
     @PluginMethod
@@ -238,7 +276,32 @@ public class MonochromeLibraryPlugin extends Plugin {
         call.resolve();
     }
 
-    /** Publishes a finished tmp/ file to Music/Monochrome so other apps can see it, then removes it. */
+    /**
+     * Copies a library file to Music/Monochrome, where every app can see it. The source is left alone.
+     * MediaStore picks a free name if another song already has this one.
+     */
+    @PluginMethod
+    public void share(PluginCall call) {
+        String filename = safeName(call.getString("filename", ""));
+        String folder = safeFolder(call.getString("folder", ""));
+        String mime = call.getString("mime", "audio/mpeg");
+        if (filename.isEmpty() || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            call.reject("Cannot share this file");
+            return;
+        }
+        onIo(call, "share", () -> {
+            File source = resolve(call.getString("path"));
+            Uri uri = insertIntoMediaStore(source, filename, folder.isEmpty() ? "Monochrome" : "Monochrome/" + folder, mime);
+            String[] columns = { MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.DISPLAY_NAME };
+            String path = null;
+            try (Cursor c = getContext().getContentResolver().query(uri, columns, null, null, null)) {
+                if (c != null && c.moveToFirst()) path = c.getString(0) + c.getString(1);
+            }
+            call.resolve(new JSObject().put("uri", uri.toString()).put("path", path).put("size", source.length()));
+        });
+    }
+
+    /** Publishes a finished tmp/ file that isn't part of the library (lyrics, exports), then removes it. */
     @PluginMethod
     public void exportToMusic(PluginCall call) {
         String filename = safeName(call.getString("filename", ""));
@@ -264,29 +327,39 @@ public class MonochromeLibraryPlugin extends Plugin {
     }
 
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
-    private String exportViaMediaStore(File source, String filename, String subdir, String mime) throws IOException {
+    private static Uri collectionFor(String mime) {
         // Music/ only accepts audio; lyrics and playlists have to live under Download/.
-        boolean audio = mime.startsWith("audio/");
-        String base = audio ? Environment.DIRECTORY_MUSIC : Environment.DIRECTORY_DOWNLOADS;
-        String relativePath = base + "/" + subdir + "/";
-        Uri collection = audio
+        return mime.startsWith("audio/")
             ? MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
             : MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
-        ContentResolver resolver = getContext().getContentResolver();
+    }
 
-        // Downloading the same song again replaces our earlier copy rather than adding "name (1)".
-        resolver.delete(
-            collection,
+    private static String relativePath(String subdir, String mime) {
+        String base = mime.startsWith("audio/") ? Environment.DIRECTORY_MUSIC : Environment.DIRECTORY_DOWNLOADS;
+        return base + "/" + subdir + "/";
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
+    private String exportViaMediaStore(File source, String filename, String subdir, String mime) throws IOException {
+        // Exporting the same file again replaces our earlier copy rather than adding "name (1)".
+        getContext().getContentResolver().delete(
+            collectionFor(mime),
             MediaStore.MediaColumns.RELATIVE_PATH + "=? AND " + MediaStore.MediaColumns.DISPLAY_NAME + "=?",
-            new String[] { relativePath, filename }
+            new String[] { relativePath(subdir, mime), filename }
         );
+        insertIntoMediaStore(source, filename, subdir, mime);
+        return relativePath(subdir, mime) + filename;
+    }
 
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
+    private Uri insertIntoMediaStore(File source, String filename, String subdir, String mime) throws IOException {
+        ContentResolver resolver = getContext().getContentResolver();
         ContentValues values = new ContentValues();
         values.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
         values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
-        values.put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath);
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath(subdir, mime));
         values.put(MediaStore.MediaColumns.IS_PENDING, 1);
-        Uri uri = resolver.insert(collection, values);
+        Uri uri = resolver.insert(collectionFor(mime), values);
         if (uri == null) throw new IOException("MediaStore rejected the file");
         try {
             try (InputStream in = new FileInputStream(source); OutputStream out = resolver.openOutputStream(uri)) {
@@ -296,11 +369,11 @@ public class MonochromeLibraryPlugin extends Plugin {
             values.clear();
             values.put(MediaStore.MediaColumns.IS_PENDING, 0);
             resolver.update(uri, values, null, null);
+            return uri;
         } catch (IOException | RuntimeException e) {
             resolver.delete(uri, null, null);
             throw e;
         }
-        return relativePath + filename;
     }
 
     /** Android 9 and older: avoids asking for full storage access; visible over USB and in file managers. */

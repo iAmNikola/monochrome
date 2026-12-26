@@ -94,8 +94,9 @@ Alternative considered: **FFmpegX-Android** / **AndroidAudioConverter** — reje
 ### Local storage layout (Android)
 
 ```
-{appExternalFilesDir}/monochrome/
-  audio/{trackKey}.mp3
+Music/Monochrome/{album} - {artist}/   # songs downloaded on purpose (MediaStore, visible to other apps)
+{app files}/library/
+  audio/{trackKey}.mp3    # tracks cached after a full play
   covers/{hash}.jpg
   index.json          # mirror offline.js shape: version, tracks[], collections{}
   pending_scrobbles.json  # optional; prefer IndexedDB in WebView
@@ -171,6 +172,7 @@ Alternative considered: **FFmpegX-Android** / **AndroidAudioConverter** — reje
 - [x] Use `offline.js` itself on Android through `offline-backend.js`.
 - [x] `downloads.js` saves to the shared Music folder.
 - [x] Player resolves offline URLs for downloaded tracks.
+- [x] Downloads go straight to album folders in the shared Music folder; older ones are moved at startup.
 
 **Depends on:** Phase 1.  
 **Parallel with:** Phase 4 (FFmpeg) after plugin scaffold exists.
@@ -216,6 +218,8 @@ Alternative considered: **FFmpegX-Android** / **AndroidAudioConverter** — reje
 - [x] Plugin **`LocalMusic`**: pick folder, scan, return track list JSON.
 - [x] Bridge to `app.js` / `metadata.js` local file flow when `showDirectoryPicker` unavailable.
 - [x] Playback via same URI helper as downloads.
+- [x] Scan results are kept between starts; rescans only read new and changed files.
+- [x] Home, Search, album and artist pages show the music on the device when offline.
 
 **Depends on:** Phase 3.
 
@@ -246,7 +250,7 @@ Alternative considered: **FFmpegX-Android** / **AndroidAudioConverter** — reje
 
 ## Automated UI test
 
-`. scripts/android-env.sh && bun run android:install && bun run android:e2e` drives the debug APK on an emulator or phone: search, streaming, media notification, caching, download, airplane-mode playback, export, pruning and local folders. It **clears the app's data and deletes `Music/Monochrome`** on that device. The service is replaced by fixtures, so the Turnstile check and real streams still need a person.
+`. scripts/android-env.sh && bun run android:install && bun run android:e2e` drives the debug APK on an emulator or phone: search, streaming, media notification, caching, download, album folders, airplane-mode Home, search and playback, pruning and local folders. It **clears the app's data and deletes `Music/Monochrome` and `Music/Loose`** on that device. The service is replaced by fixtures, so the Turnstile check and real streams still need a person.
 
 ## Manual QA checklist (pre-release)
 

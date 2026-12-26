@@ -1832,6 +1832,29 @@
                             </p>
                         </div>
 
+                        <div id="home-device" style="display: none">
+                            <section class="content-section">
+                                <div class="section-header-row">
+                                    <h2 class="section-title">On this device</h2>
+                                    <div class="section-actions">
+                                        <button class="btn-secondary section-action-btn" id="home-device-shuffle-btn">
+                                            <use svg="!lucide/shuffle.svg" size="16" />
+                                            <span>Shuffle all</span>
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="track-list" id="home-device-tracks"></div>
+                            </section>
+                            <section class="content-section" id="home-device-albums-section">
+                                <h2 class="section-title">Albums</h2>
+                                <div class="card-grid" id="home-device-albums"></div>
+                            </section>
+                            <section class="content-section" id="home-device-artists-section">
+                                <h2 class="section-title">Artists</h2>
+                                <div class="card-grid" id="home-device-artists"></div>
+                            </section>
+                        </div>
+
                         <div id="home-content" style="display: none">
                             <section class="content-section">
                                 <div class="section-header-row">
@@ -2034,13 +2057,18 @@
                 <div id="page-search" class="page">
                     <h2 class="section-title" id="search-results-title">Search Results</h2>
                     <div class="search-tabs">
-                        <button class="search-tab active" data-tab="tracks">Tracks</button>
+                        <button class="search-tab active" data-tab="all">All</button>
+                        <button class="search-tab" data-tab="tracks">Tracks</button>
                         <button class="search-tab" data-tab="albums">Albums</button>
                         <button class="search-tab" data-tab="artists">Artists</button>
                         <button class="search-tab" data-tab="playlists">Playlists</button>
                         <button class="search-tab" data-tab="podcasts">Podcasts</button>
                     </div>
-                    <div class="search-tab-content active" id="search-tab-tracks">
+                    <div class="search-tab-content active" id="search-tab-all">
+                        <div id="search-device-container"></div>
+                        <div id="search-all-container"></div>
+                    </div>
+                    <div class="search-tab-content" id="search-tab-tracks">
                         <div class="track-list" id="search-tracks-container"></div>
                     </div>
                     <div class="search-tab-content" id="search-tab-albums">

@@ -43,10 +43,9 @@ function setUpDownloadSettings() {
     );
     bindToggle('android-auto-cache-toggle', androidAutoCacheEnabled(), setAndroidAutoCacheEnabled);
 
-    // Files always go to the shared Music folder here, so the desktop save options do nothing.
+    // Every download is a file in the shared Music folder here, so there is nothing to save separately.
     hideSettingItem('bulk-download-method');
-    const saveFile = document.querySelector('#context-menu li[data-action="download"]');
-    if (saveFile) saveFile.textContent = 'Save file to Music folder';
+    document.querySelector('#context-menu li[data-action="download"]')?.remove();
 }
 
 /** Android-only UI clarity: keep features in the build, explain what works on device. */

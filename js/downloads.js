@@ -19,7 +19,6 @@ import {
     FolderPickerWriter,
     SequentialFileWriter,
     FallbackWriter,
-    MusicFolderWriter,
     isFileSystemWriteBroken,
 } from './bulk-download-writer.ts';
 import { FfmpegProgress } from './ffmpeg.types.js';
@@ -31,6 +30,7 @@ import { COVER_PLACEHOLDER, coverQuery, coverQueryAttr, knownCover } from './cov
 import { MusicAPI } from './music-api.js';
 import { LyricsManager } from './lyrics.js';
 import { isAndroidNative } from './native-shell.ts';
+import { collectionKey, saveOffline } from './offline.js';
 
 const downloadTasks = new Map();
 const bulkDownloadTasks = new Map();
@@ -676,7 +676,6 @@ async function bulkDownload({
 }
 
 async function createSingleTrackFolderWriter() {
-    if (isAndroidNative()) return new MusicFolderWriter();
     if (!modernSettings.downloadSinglesToFolder) return null;
 
     const method = modernSettings.bulkDownloadMethod;
@@ -720,7 +719,6 @@ async function createSingleTrackFolderWriter() {
 }
 
 async function createBulkWriter(folderName) {
-    if (isAndroidNative()) return new MusicFolderWriter();
     const writer = await createPreferredBulkWriter(folderName);
     const fallback = () => new ZipBlobWriter(`${folderName}.zip`);
     if (writer instanceof FolderPickerWriter) return new FallbackWriter(writer, fallback, true);
@@ -792,6 +790,12 @@ async function createPreferredBulkWriter(folderName) {
     return new ZipBlobWriter(`${folderName}.zip`);
 }
 
+/** Android has one kind of download: playable offline here, and a file in the phone's Music folder. */
+async function saveToDevice(tracks, api, quality, collection = null) {
+    const { failed } = await saveOffline(tracks, { api, quality, collection });
+    if (failed) showNotification(`${failed} of ${tracks.length} downloads failed`, { type: 'error' });
+}
+
 async function startBulkDownload({
     tracks,
     folderName = '',
@@ -846,6 +850,7 @@ async function startBulkDownload({
 }
 
 export async function downloadTracks(tracks, api, quality, _lyricsManager = null) {
+    if (isAndroidNative()) return saveToDevice(tracks, api, quality);
     const folderName = `Queue - ${new Date().toISOString().slice(0, 10)}`;
     await startBulkDownload({
         tracks,
@@ -861,6 +866,7 @@ export async function downloadTracks(tracks, api, quality, _lyricsManager = null
 }
 
 export async function downloadAlbum(album, tracks, api, quality, _lyricsManager = null) {
+    if (isAndroidNative()) return saveToDevice(tracks, api, quality, collectionKey('album', album));
     const releaseDateStr =
         album.releaseDate || (tracks[0]?.streamStartDate ? tracks[0].streamStartDate.split('T')[0] : '');
     const releaseDate = releaseDateStr ? new Date(releaseDateStr) : null;
@@ -886,6 +892,7 @@ export async function downloadAlbum(album, tracks, api, quality, _lyricsManager 
 }
 
 export async function downloadPlaylist(playlist, tracks, api, quality, _lyricsManager = null) {
+    if (isAndroidNative()) return saveToDevice(tracks, api, quality, collectionKey('playlist', playlist));
     const folderName = formatPathTemplate(modernSettings.folderTemplate, {
         albumTitle: playlist.title,
         albumArtist: 'Playlist',
@@ -907,6 +914,13 @@ export async function downloadPlaylist(playlist, tracks, api, quality, _lyricsMa
 }
 
 export async function downloadDiscography(artist, selectedReleases, api, quality, lyricsManager = null) {
+    if (isAndroidNative()) {
+        for (const release of selectedReleases) {
+            const { album, tracks } = await api.getAlbum(release.id);
+            await saveToDevice(tracks, api, quality, collectionKey('album', album));
+        }
+        return;
+    }
     const rootFolder = `${sanitizeForFilename(artist.name)} discography`;
     const notification = createBulkDownloadNotification('discography', artist.name, selectedReleases.length);
     const { abortController } = bulkDownloadTasks.get(notification);
@@ -1249,6 +1263,7 @@ export async function downloadTrackWithMetadata(
         alert('No track is currently playing');
         return;
     }
+    if (isAndroidNative()) return saveToDevice([track], api, quality);
 
     const catalogAPI = api.catalogAPI || api;
 
@@ -1357,6 +1372,7 @@ export async function downloadTrackWithMetadata(
 }
 
 export async function downloadLikedTracks(tracks, api, quality, _lyricsManager = null) {
+    if (isAndroidNative()) return saveToDevice(tracks, api, quality);
     const folderName = `Liked Tracks - ${new Date().toISOString().slice(0, 10)}`;
     await startBulkDownload({
         tracks,

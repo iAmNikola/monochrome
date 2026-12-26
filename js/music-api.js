@@ -5,8 +5,12 @@ import { listenStream, resolveCatalogId } from './source-picker.js';
 import { ensurePlaybackSession } from './playback-session.js';
 import { TRACKS_API_BASE_URL, tracksStreamerAPI, extractTracksSuggestions, isSourceId } from './tracks-api.js';
 import { offlineStreamInfo, offlineCoverUrl, offlineReady } from './offline.js';
+import { getDeviceAlbum, getDeviceArtist, isDeviceId, searchDevice } from './device-library.js';
 import { COVER_PLACEHOLDER } from './covers.js';
 import { DeezerRecommendations } from './deezer-recs.js';
+
+const isDisconnected = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+const page = (items = []) => ({ items, limit: items.length, offset: 0, totalNumberOfItems: items.length });
 
 export class MusicAPI {
     static #instance = null;
@@ -55,6 +59,17 @@ export class MusicAPI {
     }
 
     async search(query, options = {}) {
+        if (isDisconnected()) {
+            await offlineReady();
+            const { tracks, albums, artists } = searchDevice(query);
+            return {
+                tracks: page(tracks),
+                videos: page(),
+                artists: page(artists),
+                albums: page(albums),
+                playlists: page(),
+            };
+        }
         try {
             const tracksResults = await this.tracksStreamerAPI.search(query, options);
             if (
@@ -140,6 +155,7 @@ export class MusicAPI {
     }
 
     async searchSuggestions(query, options = {}) {
+        if (isDisconnected()) return [];
         try {
             const results = await this.tracksStreamerAPI.search(query, { signal: options.signal, hint: true });
             const items = contentBlockingSettings.filterTracks(
@@ -233,6 +249,12 @@ export class MusicAPI {
     }
 
     async getAlbum(id, provider = null) {
+        if (isDeviceId(id) || isDisconnected()) {
+            await offlineReady();
+            const onDevice = getDeviceAlbum(id);
+            if (onDevice) return onDevice;
+            throw new Error(isDisconnected() ? "You're offline." : 'It is no longer on this device.');
+        }
         if (this.isTracksId(id, 'album', provider) || this.tracksAlbumIds.has(String(id))) {
             const tracksId = this.getTracksId(id, 'album');
             if (this.tracksAlbumCache.has(String(tracksId))) return this.tracksAlbumCache.get(String(tracksId));
@@ -256,6 +278,12 @@ export class MusicAPI {
     }
 
     async getArtist(id, provider = null) {
+        if (isDeviceId(id) || isDisconnected()) {
+            await offlineReady();
+            const onDevice = getDeviceArtist(id);
+            if (onDevice) return onDevice;
+            throw new Error(isDisconnected() ? "You're offline." : 'It is no longer on this device.');
+        }
         if (this.isTracksId(id, 'artist', provider) || this.tracksArtistIds.has(String(id))) {
             const tracksId = this.getTracksId(id, 'artist');
             const cached = this.tracksArtistCache.get(String(tracksId));
@@ -284,6 +312,7 @@ export class MusicAPI {
     }
 
     async getArtistBiography(id) {
+        if (isDeviceId(id) || isDisconnected()) return null;
         if (this.isTracksId(id, 'artist') || this.tracksArtistIds.has(String(id))) {
             const artist = this.tracksArtistCache.get(String(this.getTracksId(id, 'artist')));
             return artist?.biography || null;
@@ -311,6 +340,7 @@ export class MusicAPI {
     }
 
     async getArtistSocials(artistName) {
+        if (isDisconnected()) return [];
         return this.catalogAPI.getArtistSocials(artistName);
     }
 
@@ -407,6 +437,8 @@ export class MusicAPI {
         if (!id) {
             return COVER_PLACEHOLDER;
         }
+        const onDevice = offlineCoverUrl(id);
+        if (onDevice) return onDevice;
         if (typeof id === 'string' && /^(?:https?:|blob:|data:|assets\/)/.test(id)) return id;
         return this.catalogAPI.getArtistPictureUrl(this.stripProviderPrefix(id), size);
     }
@@ -667,6 +699,7 @@ export class MusicAPI {
     }
 
     async getSimilarArtists(artistId) {
+        if (isDeviceId(artistId) || isDisconnected()) return [];
         const api = this.getAPI();
         const cleanId = this.stripProviderPrefix(artistId);
         return api.getSimilarArtists(cleanId);
@@ -689,6 +722,7 @@ export class MusicAPI {
     }
 
     async getSimilarAlbums(albumId) {
+        if (isDeviceId(albumId) || isDisconnected()) return [];
         const cachedRelease = this.tracksStreamerAPI.releaseCache.get(String(this.getTracksId(albumId, 'album')));
         const release = cachedRelease?.album || cachedRelease;
         const artistName = release?.artist?.name || release?.artists?.[0]?.name;

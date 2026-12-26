@@ -27,6 +27,7 @@ import {
 } from './icons.js';
 import { hapticSuccess } from './haptics.js';
 import { coverQueryAttr } from './covers.js';
+import { isAndroidNative } from './native-shell.ts';
 import { getLocalFilesSupportInfo } from './platform-detection.js';
 
 export function updateLocalFilesSupportUI() {
@@ -692,6 +693,8 @@ export function initializeUIInteractions(player, api, ui) {
 
             if (tab.dataset.tab === 'local') {
                 updateLocalFilesSupportUI();
+                // Cheap on Android, which only reads files that changed; the web would re-read them all.
+                if (isAndroidNative()) void window.refreshLocalMediaFolder?.();
             }
         });
     });

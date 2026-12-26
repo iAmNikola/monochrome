@@ -1,5 +1,6 @@
-import { getExtensionFromBlob } from './utils.js';
-import { offlineBackend as backend } from './offline-backend.js';
+import { buildTrackFilename, formatPathTemplate, getExtensionFromBlob } from './utils.js';
+import { isShared, offlineBackend as backend } from './offline-backend.js';
+import { modernSettings } from './ModernSettings.js';
 
 export const offlineSupported = !!backend;
 
@@ -110,11 +111,14 @@ export function initOffline() {
         for (const e of entries.values()) if (e.coverFile && !sizes.has(e.coverFile)) delete e.coverFile;
         indexCovers();
         const known = new Set([...entries.values()].flatMap((e) => [e.file, e.coverFile].filter(Boolean)));
-        const orphans = [...sizes.keys()].filter((n) => !known.has(n));
+        // Never the shared ones: a song in the Music folder is the user's, even if we lost track of it.
+        const orphans = [...sizes.keys()].filter((n) => !known.has(n) && !isShared(n));
         if (orphans.length) await backend.remove(orphans).catch(() => {});
         opened = true;
         if (dirty) await persist();
         emit();
+        // Downloads from before they went to the Music folder.
+        void shareDownloads([...entries.values()]);
     })().catch((e) => console.warn('[offline] init failed', e));
     return ready;
 }
@@ -138,6 +142,9 @@ export function isCollectionOffline(key) {
 export function offlineTracks() {
     return [...entries.values()].sort((a, b) => b.addedAt - a.addedAt).map((e) => e.track);
 }
+
+/** Where a download is in the phone's shared storage, e.g. "Music/Monochrome/Album/Song.mp3". */
+export const offlinePath = (track) => entries.get(keyOf(track))?.path || null;
 
 export function offlineUsage() {
     let bytes = 0;
@@ -210,6 +217,51 @@ async function saveAudio(key, blob, ext, onProgress) {
     return { file, ext, size: await backend.save(file, blob) };
 }
 
+const MIME_TYPES = { mp3: 'audio/mpeg', m4a: 'audio/mp4', flac: 'audio/flac', wav: 'audio/x-wav', ogg: 'audio/ogg' };
+
+/** Album folder and file name, following the same templates as desktop downloads. */
+function sharedName({ track, quality, ext }) {
+    const date = new Date(track.album?.releaseDate || track.streamStartDate || NaN);
+    return {
+        folder: formatPathTemplate(modernSettings.folderTemplate, {
+            albumTitle: track.album?.title,
+            albumArtist: track.album?.artist?.name || track.artist?.name || track.artists?.[0]?.name,
+            year: isNaN(date.getTime()) ? '' : date.getFullYear(),
+        }),
+        filename: buildTrackFilename(track, quality, ext).split('/').pop(),
+        mime: MIME_TYPES[ext] || 'audio/mpeg',
+    };
+}
+
+const isLoaded = (file) => [...document.querySelectorAll('audio')].some((el) => el.src.includes(file.split('/').pop()));
+
+/**
+ * Moves deliberate downloads to the phone's Music folder, where other players see them. Auto-cached
+ * tracks stay private because they come and go. A song that can't be moved still plays from here.
+ */
+async function shareDownloads(candidates) {
+    if (!backend.canShare) return;
+    await modernSettings.waitPending();
+    for (const e of candidates) {
+        if (e.auto !== false || isShared(e.file) || entries.get(e.key) !== e) continue;
+        const old = e.file;
+        try {
+            const { uri, path, size } = await backend.share(old, sharedName(e));
+            if (entries.get(e.key) !== e || e.file !== old) {
+                await backend.remove([uri]); // Removed or moved in the meantime.
+                continue;
+            }
+            Object.assign(e, { file: uri, path, size });
+            await persist();
+            emit();
+            // Deleting a file that is playing would cut it off; the next start cleans it up instead.
+            if (!isLoaded(old)) await backend.remove([old]);
+        } catch (err) {
+            console.warn('[offline] could not move a download to the Music folder', err);
+        }
+    }
+}
+
 async function store(track, api, quality, { onProgress, signal, auto = false } = {}) {
     const key = keyOf(track);
     const blob = await api.downloadTrack(track.id, quality, undefined, {
@@ -241,6 +293,7 @@ async function store(track, api, quality, { onProgress, signal, auto = false } =
     });
     if (old && old.file !== file) await backend.remove([old.file]).catch(() => {});
     await persist();
+    await shareDownloads([entries.get(key)]);
 }
 
 function pump() {
@@ -306,7 +359,9 @@ async function keepDownloads(tracks) {
         changed = true;
     }
     for (const job of queue) if (tracks.some((t) => keyOf(t) === keyOf(job.track))) job.auto = false;
-    if (changed) await persist();
+    if (!changed) return;
+    await persist();
+    await shareDownloads(tracks.map((t) => entries.get(keyOf(t))).filter(Boolean));
 }
 
 /** Records a play, which is what keeps an auto-cached track from being pruned. */

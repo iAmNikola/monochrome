@@ -26,6 +26,7 @@ import { MultiScrobbler } from './multi-scrobbler.js';
 import { LyricsManager, openLyricsPanel, clearLyricsPanelSync } from './lyrics.js';
 import { createRouter, updateTabTitle, navigate } from './router.js';
 import { initializePlayerEvents, initializeTrackInteractions, handleTrackAction, toggleOffline } from './events.js';
+import { setLocalTracks } from './device-library.js';
 import { initializeUIInteractions, updateLocalFilesSupportUI } from './ui-interactions.js';
 import { debounce, getShareUrl, normalizeQualityToken, sanitizeForFilename, copyText } from './utils.js';
 import { sidePanelManager } from './side-panel.js';
@@ -508,13 +509,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         try {
             const { isAndroidNative } = await import('./native-shell.ts');
             if (isAndroidNative()) {
-                const { androidMusicFolderSelected, scanAndroidMusicFolder } = await import('./android-local-music.ts');
+                const { androidMusicFolderSelected, cachedAndroidMusic, scanAndroidMusicFolder } =
+                    await import('./android-local-music.ts');
                 if (!(await androidMusicFolderSelected())) return;
-                const scanned = await scanAndroidMusicFolder();
-                window.localFilesCache = scanned.sort((a, b) =>
-                    (a.artist?.name || '').localeCompare(b.artist?.name || '')
-                );
-                UIRenderer.instance.renderLocalFiles(document.getElementById('library-local-container'));
+                const show = async (tracks) => {
+                    window.localFilesCache = tracks;
+                    setLocalTracks(tracks);
+                    await UIRenderer.instance.renderLocalFiles(document.getElementById('library-local-container'));
+                };
+                if (!window.localFilesCache) await show(await cachedAndroidMusic());
+                const rescanned = await scanAndroidMusicFolder();
+                if (rescanned) await show(rescanned);
                 return window.localFilesCache;
             }
 
@@ -2399,7 +2404,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             try {
                 const { isAndroidNative } = await import('./native-shell.ts');
                 if (isAndroidNative()) {
-                    const { pickAndroidMusicFolder, scanAndroidMusicFolder } = await import('./android-local-music.ts');
+                    const { pickAndroidMusicFolder } = await import('./android-local-music.ts');
                     const btn = document.getElementById('select-local-folder-btn');
                     const btnText = document.getElementById('select-local-folder-text');
                     if (btn) {
@@ -2413,8 +2418,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                     }
                     if (btnText) btnText.textContent = 'Scanning...';
                     else if (btn) btn.textContent = 'Scanning...';
-                    window.localFilesCache = await scanAndroidMusicFolder();
-                    window.localFilesCache.sort((a, b) => (a.artist?.name || '').localeCompare(b.artist?.name || ''));
+                    // A scan of the previous folder may still be running; it would make this one a no-op.
+                    while (window.localFilesScanInProgress) await new Promise((resolve) => setTimeout(resolve, 200));
+                    window.localFilesCache = null;
+                    await scanLocalMediaFolder();
                     UIRenderer.instance.renderLibraryPage();
                     if (btn) {
                         btn.disabled = false;
@@ -2472,6 +2479,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             performSearch(query);
         }
     }, 3000);
+    // Submitting, or opening a result within those three seconds, must not lead back to the search page.
+    window.addEventListener('popstate', () => debouncedSearch.cancel());
 
     let suggestionsAbortController = null;
     const selectSearchSuggestion = (suggestion) => {
@@ -2610,6 +2619,21 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (historyEl) historyEl.style.display = 'none';
         }
     });
+
+    // Home shows other content without a connection, and that content changes with the music on the device.
+    const refreshHome = () => {
+        if (!document.getElementById('page-home')?.classList.contains('active')) return;
+        UIRenderer.instance.renderLock = 0;
+        void UIRenderer.instance.renderHomePage();
+    };
+    window.addEventListener('online', refreshHome);
+    window.addEventListener('offline', refreshHome);
+    window.addEventListener(
+        'device-library-changed',
+        debounce(() => {
+            if (!navigator.onLine) refreshHome();
+        }, 300)
+    );
 
     window.addEventListener('online', () => {
         hideOfflineNotification();
@@ -3121,7 +3145,9 @@ async function sharePlaylistLink(id) {
 function showDownloadChoiceMenu(menu, anchorEl, track, run, labels = null) {
     const fileLi = menu.querySelector('[data-choice="file"]');
     const offlineLi = menu.querySelector('[data-choice="offline"]');
-    if (fileLi) fileLi.textContent = labels?.file || (isAndroidShell() ? 'Save file to Music folder' : 'Download file');
+    if (fileLi) fileLi.textContent = labels?.file || 'Download file';
+    // Android downloads already are files in the Music folder.
+    if (fileLi && isAndroidShell()) fileLi.style.display = 'none';
     if (offlineLi) {
         offlineLi.textContent =
             labels?.offline ||

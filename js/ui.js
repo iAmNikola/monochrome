@@ -4,6 +4,7 @@ import { showNotification } from './downloads.js';
 import { removeModal, createModal } from './modal.js';
 import {
     offlineSupported,
+    offlineReady,
     offlineTracks,
     offlineUsage,
     removeOffline,
@@ -13,6 +14,7 @@ import {
     isCollectionOffline,
     collectionKey,
 } from './offline.js';
+import { deviceAlbums, deviceArtists, deviceTracks, getDeviceArtist, searchDevice } from './device-library.js';
 import { isAndroidNative } from './native-shell.ts';
 import { renderSocialLinksHTML } from './social-links.js';
 import {
@@ -562,7 +564,7 @@ export class UIRenderer {
             : '';
 
         const likeType = isVideo ? 'video' : 'track';
-        const showRowLike = inlineLike && !isUnavailable && !isBlocked;
+        const showRowLike = inlineLike && !isUnavailable && !isBlocked && !track.isLocal;
         const inlineLikeHTML = showRowLike
             ? `<div class="track-item-inline-like">
                 <button type="button" class="like-btn track-row-like-btn" data-action="toggle-like" data-type="${likeType}" title="Add to Liked">
@@ -2959,6 +2961,17 @@ export class UIRenderer {
             const welcomeEl = document.getElementById('home-welcome');
             const contentEl = document.getElementById('home-content');
 
+            const disconnected = !navigator.onLine;
+            document.getElementById('home-device').style.display = disconnected ? 'block' : 'none';
+            document.querySelector('.home-header-tabs').style.display = disconnected ? 'none' : '';
+            if (disconnected) {
+                document.querySelector('.home-tab[data-tab="for-you"]')?.click();
+                welcomeEl.style.display = 'none';
+                contentEl.style.display = 'none';
+                await this.renderHomeDevice();
+                return;
+            }
+
             const history = await db.getHistory();
             const favorites = await db.getFavorites('track');
             const playlists = await db.getPlaylists(true);
@@ -3007,6 +3020,49 @@ export class UIRenderer {
             });
         } finally {
             if (!unlockLater && this.renderLock === lock) this.renderLock = 0;
+        }
+    }
+
+    /** Home without a connection: what can be played right now. */
+    async renderHomeDevice() {
+        await offlineReady();
+        const tracks = deviceTracks();
+        const container = document.getElementById('home-device-tracks');
+        const shuffleBtn = document.getElementById('home-device-shuffle-btn');
+        shuffleBtn.style.display = tracks.length ? '' : 'none';
+        shuffleBtn.onclick = async () => {
+            const shuffled = deviceTracks();
+            for (let i = shuffled.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+            }
+            this.player.setQueue(shuffled, 0);
+            document.getElementById('shuffle-btn')?.classList.remove('active');
+            await this.player.playTrackFromQueue();
+        };
+        if (tracks.length) await this.renderListWithTracks(container, tracks.slice(0, 20), true, false, false, true);
+        else
+            container.innerHTML = createPlaceholder(
+                "You're offline, and there is no music on this device yet. Songs you download will show up here."
+            );
+
+        const albums = deviceAlbums();
+        const artists = deviceArtists();
+        document.getElementById('home-device-albums-section').style.display = albums.length ? '' : 'none';
+        document.getElementById('home-device-artists-section').style.display = artists.length ? '' : 'none';
+        await this.renderCards(document.getElementById('home-device-albums'), 'album', albums.slice(0, 60));
+        await this.renderCards(document.getElementById('home-device-artists'), 'artist', artists.slice(0, 60));
+    }
+
+    async renderCards(container, type, items) {
+        container.innerHTML = items
+            .map((item) => (type === 'album' ? this.createAlbumCardHTML(item) : this.createArtistCardHTML(item)))
+            .join('');
+        for (const item of items) {
+            const el = container.querySelector(`[data-${type}-id="${CSS.escape(String(item.id))}"]`);
+            if (!el) continue;
+            trackDataStore.set(el, item);
+            await this.updateLikeState(el, type, item.id);
         }
     }
 
@@ -3883,6 +3939,11 @@ export class UIRenderer {
         const playlistsContainer = document.getElementById('search-playlists-container');
         const podcastsContainer = document.getElementById('search-podcasts-container');
 
+        const allContainer = document.getElementById('search-all-container');
+        const deviceContainer = document.getElementById('search-device-container');
+
+        allContainer.innerHTML = this.createSkeletonTracks(8, true);
+        deviceContainer.innerHTML = '';
         tracksContainer.innerHTML = this.createSkeletonTracks(8, true);
         artistsContainer.innerHTML = this.createSkeletonCards(6, true);
         albumsContainer.innerHTML = this.createSkeletonCards(6, false);
@@ -3898,6 +3959,9 @@ export class UIRenderer {
         this.setupSearchTabsLazyLoad();
 
         try {
+            // Offline, the results below are the ones on the device.
+            const onDevice = navigator.onLine ? searchDevice(query) : { tracks: [], albums: [], artists: [] };
+            await this._renderSearchSections(deviceContainer, onDevice, 'On this device');
             const provider = this.api.getCurrentProvider();
             const results = await this.api.search(query, { signal, provider, enrichArtists: false });
 
@@ -3922,13 +3986,19 @@ export class UIRenderer {
                     }
                 });
                 finalArtists = Array.from(artistMap.values());
+                if (!navigator.onLine) {
+                    finalArtists = finalArtists.map((a) => ({
+                        ...a,
+                        picture: a.picture || getDeviceArtist(a.id)?.picture,
+                    }));
+                }
             }
 
             if (finalAlbums.length === 0 && finalTracks.length > 0) {
                 const albumMap = new Map();
                 finalTracks.forEach((track) => {
                     if (track.album && !albumMap.has(track.album.id)) {
-                        albumMap.set(track.album.id, track.album);
+                        albumMap.set(track.album.id, { artist: track.artist, ...track.album });
                     }
                 });
                 finalAlbums = Array.from(albumMap.values());
@@ -3938,8 +4008,19 @@ export class UIRenderer {
             finalVideos = contentBlockingSettings.filterTracks(finalVideos);
             finalAlbums = contentBlockingSettings.filterAlbums(finalAlbums);
 
+            const missingFrom = (found) => {
+                const ids = new Set(found.map((x) => String(x.id)));
+                return (x) => !ids.has(String(x.id));
+            };
+            const catalog = { tracks: finalTracks, albums: finalAlbums, artists: finalArtists };
+            finalTracks = [...onDevice.tracks.filter(missingFrom(finalTracks)), ...finalTracks];
+            finalAlbums = [...onDevice.albums.filter(missingFrom(finalAlbums)), ...finalAlbums];
+            finalArtists = [...onDevice.artists.filter(missingFrom(finalArtists)), ...finalArtists];
+
             this._searchState = {
                 query,
+                catalog,
+                hasDeviceResults: onDevice.tracks.length + onDevice.albums.length + onDevice.artists.length > 0,
                 tracks: finalTracks,
                 videos: finalVideos,
                 artists: finalArtists,
@@ -3949,12 +4030,13 @@ export class UIRenderer {
                 rendered: {},
             };
 
-            const activeTab = document.querySelector('#page-search .search-tab.active')?.dataset.tab || 'tracks';
+            const activeTab = document.querySelector('#page-search .search-tab.active')?.dataset.tab || 'all';
             await this.renderSearchTab(activeTab);
         } catch (error) {
             if (error.name === 'AbortError') return;
             console.error('Search failed:', error);
             const errorMsg = createPlaceholder(`Error during search. ${error.message}`);
+            allContainer.innerHTML = errorMsg;
             tracksContainer.innerHTML = errorMsg;
             artistsContainer.innerHTML = errorMsg;
             albumsContainer.innerHTML = errorMsg;
@@ -3983,6 +4065,14 @@ export class UIRenderer {
 
         try {
             switch (tabName) {
+                case 'all': {
+                    const container = document.getElementById('search-all-container');
+                    const found = await this._renderSearchSections(container, state.catalog);
+                    if (!found) {
+                        container.innerHTML = state.hasDeviceResults ? '' : createPlaceholder('Nothing found.');
+                    }
+                    break;
+                }
                 case 'tracks': {
                     if (!state.tracks) {
                         document.getElementById('search-tracks-container').innerHTML = this.createSkeletonTracks(
@@ -4066,6 +4156,7 @@ export class UIRenderer {
             if (error.name === 'AbortError') return;
             console.error(`Search tab "${tabName}" failed:`, error);
             const containerIds = {
+                all: 'search-all-container',
                 tracks: 'search-tracks-container',
                 albums: 'search-albums-container',
                 artists: 'search-artists-container',
@@ -4076,6 +4167,41 @@ export class UIRenderer {
                 container.innerHTML = createPlaceholder(`Error during search. ${error.message}`);
             }
         }
+    }
+
+    /** The best few songs, albums and artists, each linking to its own tab. Returns false if there are none. */
+    async _renderSearchSections(container, { tracks, albums, artists }, heading = '') {
+        container.innerHTML = '';
+        const addSection = (title, tab, total, shown, className) => {
+            const section = document.createElement('section');
+            section.className = 'content-section';
+            section.innerHTML = `
+                <div class="section-header-row">
+                    <h2 class="section-title">${title}</h2>
+                    ${total > shown ? '<button class="btn-secondary section-action-btn"><span>Show all</span></button>' : ''}
+                </div>
+                <div class="${className}"></div>`;
+            section.querySelector('button')?.addEventListener('click', () => {
+                document.querySelector(`#page-search .search-tab[data-tab="${tab}"]`)?.click();
+                window.scrollTo(0, 0);
+            });
+            container.appendChild(section);
+            return section.lastElementChild;
+        };
+        const label = (name) => (heading ? `${heading}: ${name}` : name[0].toUpperCase() + name.slice(1));
+        if (tracks.length) {
+            const list = addSection(label('songs'), 'tracks', tracks.length, 5, 'track-list');
+            await this.renderListWithTracks(list, tracks.slice(0, 5), true, false, false, true);
+        }
+        if (albums.length) {
+            const grid = addSection(label('albums'), 'albums', albums.length, 4, 'card-grid');
+            await this.renderCards(grid, 'album', albums.slice(0, 4));
+        }
+        if (artists.length) {
+            const grid = addSection(label('artists'), 'artists', artists.length, 4, 'card-grid');
+            await this.renderCards(grid, 'artist', artists.slice(0, 4));
+        }
+        return tracks.length + albums.length + artists.length > 0;
     }
 
     async _renderSearchTracks(state) {
@@ -4407,8 +4533,8 @@ export class UIRenderer {
                 (dateDisplay ? `${dateDisplay} • ` : '') + `${tracks.length} tracks • ${formatDuration(totalDuration)}`;
 
             prodEl.innerHTML =
-                `By <a href="/artist/${album.artist.id}">${album.artist.name}</a>` +
-                (firstCopyright ? ` • ${firstCopyright}` : '');
+                `By <a href="/artist/${album.artist.id}">${escapeHtml(album.artist.name)}</a>` +
+                (firstCopyright ? ` • ${escapeHtml(firstCopyright)}` : '');
 
             tracklistContainer.innerHTML = `
                 <div class="track-list-header">
@@ -5488,7 +5614,7 @@ export class UIRenderer {
             this.adjustTitleFontSize(nameEl, artist.name);
 
             metaEl.innerHTML = `
-                <span>${artist.popularity}% Popularity</span>
+                ${artist.popularity == null ? '' : `<span>${artist.popularity}% Popularity</span>`}
                 <div class="artist-tags">
                     ${(artist.artistRoles || [])
                         .filter((role) => role.category)

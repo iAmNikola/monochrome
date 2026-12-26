@@ -22,7 +22,7 @@ import {
 import { audioContextManager } from './audio-context.js';
 import { isIos, isSafari } from './platform-detection.js';
 import { isAndroidNative } from './native-shell.ts';
-import { offlineCoverUrl, touchOffline } from './offline.js';
+import { offlineCoverUrl, offlineReady, touchOffline } from './offline.js';
 import { toBase64 } from './offline-backend.js';
 import { isNativeAudio, nativizeMediaElement, isExclusiveActive } from './native-audio.js';
 import { db } from './db.js';
@@ -190,6 +190,7 @@ export class Player {
         }
 
         this.loadQueueState();
+        void this.useStoredCover();
         this.restorePlaybackPosition();
         this.trackPlaybackPosition();
         await this.setupMediaSession();
@@ -452,6 +453,20 @@ export class Player {
                 this.updateMediaSession(track);
             }
         }
+    }
+
+    /** The queue is restored before the downloads are indexed; until then a stored cover can't be found. */
+    async useStoredCover() {
+        const track = this.currentTrack;
+        const cover = track?.image || track?.cover || track?.album?.cover;
+        if (!cover || offlineCoverUrl(cover)) return;
+        await offlineReady();
+        const url = offlineCoverUrl(cover);
+        const img = document.querySelector('.now-playing-bar .cover');
+        if (!url || this.currentTrack !== track || img?.tagName !== 'IMG') return;
+        img.removeAttribute('srcset');
+        img.src = url;
+        this.updateMediaSession(track);
     }
 
     savePlaybackPosition() {

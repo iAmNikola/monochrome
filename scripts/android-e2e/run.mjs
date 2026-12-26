@@ -3,7 +3,7 @@
  *   bun run android:e2e            all scenarios
  *   bun run android:e2e offline    only scenarios whose name contains "offline"
  *
- * WARNING: clears the app's data first. Catalog and audio requests are answered from fixtures/,
+ * WARNING: clears the app's data and deletes Music/Monochrome and Music/Loose first. Catalog and audio requests are answered from fixtures/,
  * so nothing here touches the live service.
  */
 import { execFileSync } from 'node:child_process';
@@ -18,6 +18,14 @@ const LIB = 'files/monochrome';
 mkdirSync(SHOTS, { recursive: true });
 
 const appFile = (path) => adb('exec-out', 'run-as', PKG, 'cat', path);
+const publicFile = (path) => adb('exec-out', `cat '/sdcard/${path}'`);
+const writeIndex = (index) => {
+    const b64 = Buffer.from(JSON.stringify(index)).toString('base64');
+    sh(`run-as ${PKG} sh -c 'echo ${b64} | base64 -d > ${LIB}/index.json'`);
+};
+/** What other apps see: rows of the system's music database. */
+const systemMusic = () =>
+    sh('content query --uri content://media/external/audio/media --projection title:artist:album:_data');
 const readIndex = () => JSON.parse(appFile(`${LIB}/index.json`).toString());
 const shot = (name) => execFileSync('sh', ['-c', `adb exec-out screencap -p > "${SHOTS}${name}.png"`]);
 
@@ -122,6 +130,7 @@ const playing = (what) =>
         return !a.paused && a.t > 0.5 && a;
     });
 const ROW = '#page-search .track-item';
+const LOCAL = '#library-local-container .track-item';
 const DOWNLOADED = '#library-offline-container .track-item';
 
 /** The row shows real artwork, not a placeholder or a broken image. */
@@ -147,13 +156,14 @@ const notification = (title, { cover = true } = {}) =>
     });
 const pause = () => page.eval(() => document.getElementById('audio-player').pause());
 
-async function search() {
+async function search(query = 'tones', expected = TRACKS[0].title) {
     await page.tap('#search-input');
+    await page.eval(() => document.querySelector('#page-search .search-tab[data-tab="all"]').click());
     await page.eval(() => (document.getElementById('search-input').value = ''));
-    sh('input text tones');
+    sh(`input text ${query.replaceAll(' ', '%s')}`);
     await sleep(600); // Let suggestions start loading, as they do for someone typing.
     sh('input keyevent KEYCODE_ENTER');
-    await page.waitFor(ROW, TRACKS[0].title);
+    await page.waitFor(ROW, expected);
 }
 
 async function openLibraryTab(tab) {
@@ -203,7 +213,7 @@ const scenarios = {
         assert(session.includes(TRACKS[0].title), 'media session has the wrong title');
         sh('input keyevent KEYCODE_HOME');
         const before = (await audio()).t;
-        await sleep(2500);
+        await sleep(3000); // Longer than the search-as-you-type delay, which used to lead back to the results.
         assert((await audio()).t > before + 1, 'playback stopped in the background');
         sh('input keyevent KEYCODE_MEDIA_PAUSE');
         await until('pause from media key', async () => (await audio()).paused);
@@ -230,7 +240,18 @@ const scenarios = {
         const e = await until('download', () => readIndex().tracks.find((t) => t.key === TRACKS[1].id), 60000);
         assert(e.auto === false, 'a deliberate download must not be marked auto');
         assert(e.ext === 'mp3', `lossless should be converted to mp3, got ${e.ext}`);
-        const file = appFile(`${LIB}/${e.file}`);
+        const shared = await until('move to the Music folder', () => readIndex().tracks.find((t) => t.path));
+        assert(
+            shared.path.startsWith('Music/Monochrome/Test Tones - Fixture Artist/'),
+            `not in an album folder: ${shared.path}`
+        );
+        const file = publicFile(shared.path);
+        const row = await until('system music library', () =>
+            systemMusic()
+                .split('\n')
+                .find((l) => l.includes(shared.path))
+        );
+        assert(row.includes('title=Second Tone, artist=Fixture Artist, album=Test Tones'), `other players see: ${row}`);
         assert(file.length === e.size, `size mismatch: index ${e.size}, disk ${file.length}`);
         const head = file.subarray(0, 200000);
         assert(head.subarray(0, 3).toString() === 'ID3', 'no ID3 tag');
@@ -244,12 +265,20 @@ const scenarios = {
     async 'offline: cold start plays from storage'() {
         await setNetwork(false);
         await launch();
+        await page.waitFor('#home-device-tracks .track-item', TRACKS[1].title);
+        await page.waitFor('#home-device-albums .card', 'Test Tones');
+        await page.waitFor('#home-device-artists .card', 'Fixture Artist');
+        await until('stored cover in the player', () =>
+            page.eval(() => document.querySelector('.now-playing-bar .cover')?.naturalWidth > 0)
+        );
+        await sleep(1000);
+        shot('offline-home');
         await openLibraryTab('offline');
         await coverLoaded(DOWNLOADED, TRACKS[1].title);
         const hits = streamHits;
         await page.tap(DOWNLOADED, { text: TRACKS[1].title });
         const a = await playing('offline playback');
-        assert(a.src.includes('_capacitor_file_'), `expected local storage, got ${a.src}`);
+        assert(a.src.includes('_capacitor_content_'), `expected the Music folder, got ${a.src}`);
         assert(streamHits === hits, 'offline playback hit the network');
         assert(Math.abs(a.d - 12) < 1, `wrong duration ${a.d}`);
         await page.eval(() => (document.getElementById('audio-player').currentTime = 8));
@@ -268,63 +297,130 @@ const scenarios = {
         await setNetwork(true);
     },
 
-    async 'save file to Music folder'() {
-        await launch();
-        await search();
-        await trackMenu(TRACKS[2].title, 'download');
-        const list = await until(
-            'exported file',
-            () =>
-                sh('find /sdcard/Music/Monochrome -type f')
-                    .split('\n')
-                    .find((f) => f.includes(TRACKS[2].title)),
-            60000
+    async 'offline: search, album and artist pages'() {
+        await setNetwork(false);
+        await search('prem', TRACKS[0].title); // Accents don't matter: "Première".
+        const rows = await page.eval(
+            (sel) => document.querySelectorAll(sel).length,
+            '#search-all-container .track-item'
         );
-        console.log('    saved', list);
-        assert(!list.includes('.pending'), 'file is still pending');
+        assert(rows === 1, `expected one match, got ${rows}`);
+        await search('test tones', TRACKS[1].title);
+        await page.waitFor('#search-all-container .card.artist', 'Fixture Artist');
+        await page.eval(() => document.querySelector('#search-all-container .card.artist').scrollIntoView());
+        await until('artist picture', () =>
+            page.eval(() => {
+                const img = document.querySelector('#search-all-container .card.artist img');
+                return img.naturalWidth > 0 && img.src.includes('_capacitor_file_');
+            })
+        );
+        await sleep(800);
+        shot('offline-search');
+        await page.tap('#search-all-container [data-album-id]');
+        await page.waitFor('#album-detail-tracklist .track-item', TRACKS[1].title);
+        await sleep(2500);
+        shot('offline-album');
+        await page.tap('#album-detail-producer a');
+        await page.waitFor('#artist-detail-tracks .track-item', TRACKS[1].title);
+        await page.waitFor('#artist-detail-albums .card', 'Test Tones');
+        await sleep(800);
+        shot('offline-artist');
+        await setNetwork(true);
+    },
+
+    async 'home returns to normal online'() {
+        await page.eval(() => {
+            history.pushState({}, '', '/');
+            dispatchEvent(new PopStateEvent('popstate'));
+        });
+        await page.waitFor('.home-header-tabs');
+        assert(
+            await page.eval(() => !document.getElementById('home-device').offsetParent),
+            'still showing offline Home'
+        );
     },
 
     async 'prune keeps deliberate downloads'() {
         sh(`am force-stop ${PKG}`);
         const index = readIndex();
         for (const t of index.tracks) t.lastPlayedAt = t.addedAt = Date.now() - 100 * 86400e3;
-        const b64 = Buffer.from(JSON.stringify(index)).toString('base64');
-        sh(`run-as ${PKG} sh -c 'echo ${b64} | base64 -d > ${LIB}/index.json'`);
+        writeIndex(index);
         await launch();
         await until('prune', () => readIndex().tracks.length === 1);
         const [kept] = readIndex().tracks;
         assert(kept.key === TRACKS[1].id, 'pruned the wrong track');
         const files = sh(`run-as ${PKG} find ${LIB} -type f`);
         assert(files.includes(kept.coverFile), 'pruning removed a cover that is still in use');
-        assert(files.split('\n').length === 3, `leftover files:\n${files}`);
+        publicFile(kept.path);
+        assert(files.split('\n').length === 2, `leftover files:\n${files}`);
+    },
+
+    async 'downloads from older versions move to the Music folder'() {
+        sh(`am force-stop ${PKG}`);
+        const index = readIndex();
+        const [old] = index.tracks;
+        sh(`cat "/sdcard/${old.path}" | run-as ${PKG} sh -c 'cat > ${LIB}/audio/old.mp3'`);
+        sh(`content delete --uri ${old.file}`);
+        old.file = 'audio/old.mp3';
+        delete old.path;
+        writeIndex(index);
+        await launch();
+        const moved = await until('move', () => readIndex().tracks.find((t) => t.path));
+        assert(publicFile(moved.path).length === moved.size, 'moved file is incomplete');
+        await until('cleanup', () => !sh(`run-as ${PKG} find ${LIB}/audio -type f`));
     },
 
     async 'local music folder'() {
+        adb('push', here('fixtures/tone.flac'), '/sdcard/Music/Loose/Loose Tone.flac');
         await openLibraryTab('local');
         await page.tap('#select-local-folder-btn');
-        const deep = await until('folder picker', () => sh('dumpsys activity activities').includes('documentsui'));
-        assert(deep, 'picker did not open');
+        await until('folder picker', () => sh('dumpsys activity activities').includes('documentsui'));
         await sleep(1500);
-        shot('picker');
-        for (const folder of ['Music', 'Monochrome']) {
-            const here = sh('uiautomator dump /sdcard/ui.xml && cat /sdcard/ui.xml');
-            if (here.includes(`text="${folder}"`)) await tapNative(folder);
-            await sleep(1000);
-        }
+        const ui = sh('uiautomator dump /sdcard/ui.xml && cat /sdcard/ui.xml');
+        if (ui.includes('text="Music"')) await tapNative('Music');
+        await sleep(1000);
         await tapNative('Use this folder');
         await tapNative('Allow');
-        const rows = '#library-local-container .track-item';
-        await coverLoaded(rows, TRACKS[2].title);
-        await page.tap(rows, { text: TRACKS[2].title });
+        await page.waitFor(LOCAL, 'Loose Tone');
+        await coverLoaded(LOCAL, TRACKS[1].title);
+        await page.tap(LOCAL, { text: 'Loose Tone' });
         const a = await playing('local file playback');
         assert(a.src.includes('_capacitor_content_'), `unexpected source ${a.src}`);
         shot('local');
+    },
+
+    async 'local music survives a restart'() {
+        await launch();
+        await until('saved tracks', () => page.eval(() => window.localFilesCache?.length === 2));
+        const again = await page.eval(() => window.Capacitor.nativePromise('LocalMusic', 'scanFolder', {}));
+        assert(again.changed === false, 'an unchanged folder was read again');
+        adb('push', here('fixtures/tone.m4a'), '/sdcard/Music/Loose/New Tone.m4a');
+        await openLibraryTab('local');
+        await page.waitFor(LOCAL, 'New Tone');
+    },
+
+    async 'online search includes local files, once each'() {
+        await search('tone', 'Loose Tone');
+        await page.waitFor('#search-all-container .track-item', TRACKS[2].title);
+        const seen = await page.eval(
+            () =>
+                [...document.querySelectorAll('#search-device-container .track-item')].filter((e) =>
+                    e.textContent.includes('Second Tone')
+                ).length
+        );
+        assert(seen === 1, `a download in the Music folder is listed ${seen} times`);
+        await page.eval(() => document.activeElement.blur());
+        await sleep(1500);
+        shot('search-all');
+        await page.tap('#page-search .search-tab[data-tab="albums"]');
+        await page.waitFor('#search-albums-container .card', 'Test Tones');
     },
 
     async 'remove download'() {
         await search();
         await trackMenu(TRACKS[1].title, 'toggle-offline');
         await until('removal', () => readIndex().tracks.length === 0);
+        assert(!systemMusic().includes('Second Tone'), 'the song is still in the Music folder');
         const left = sh(`run-as ${PKG} find ${LIB}/audio ${LIB}/covers -type f`);
         assert(!left, `files left behind:\n${left}`);
     },
@@ -335,7 +431,8 @@ assert(adb('devices').toString().includes('\tdevice'), 'No device: start an emul
 sh(`pm clear ${PKG}`);
 adb('logcat', '-b', 'crash', '-c');
 sh(`pm grant ${PKG} android.permission.POST_NOTIFICATIONS`);
-sh('rm -rf /sdcard/Music/Monochrome');
+sh('content delete --uri content://media/external/audio/media --where "_data LIKE \'%/Music/Monochrome/%\'"');
+sh('rm -rf /sdcard/Music/Monochrome /sdcard/Music/Loose; mkdir -p /sdcard/Music/Loose');
 let failed = 0;
 try {
     await setNetwork(true);

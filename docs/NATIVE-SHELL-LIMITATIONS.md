@@ -26,11 +26,11 @@ Applies to the sideload **Android APK** (`st.monochrome.app`), not the desktop w
 
 ## Downloads and offline playback
 
-- **Library → Downloaded** uses the same `js/offline.js` as desktop; `js/offline-backend.js` maps it to the `MonochromeLibrary` plugin. Files live in app-private storage and are deleted when the app is uninstalled.
+- **Library → Downloaded** uses the same `js/offline.js` as desktop; `js/offline-backend.js` maps it to the `MonochromeLibrary` plugin. Songs you download go to `Music/Monochrome/<album> - <artist>/` (the folder template in Settings), so other players see them at once and they stay when the app is uninstalled. After a reinstall Android no longer lets the app delete those older files. On Android 9 and below downloads stay in app-private storage.
 - Lossless downloads are converted to **MP3 192 kbps** with tags and cover. Turn this off in Settings to keep the original file.
-- Tracks are also **cached after a full play**. Cached tracks not played for 90 days are removed; tracks you downloaded yourself are kept.
-- **Save file to Music folder** writes a normal file to `Music/Monochrome/`, visible to other apps.
-- Without a connection only downloaded, cached and local tracks play.
+- Tracks are also **cached after a full play**, in app-private storage that other apps can't see. Cached tracks not played for 90 days are removed; tracks you downloaded yourself are kept.
+- The **local music folder** is scanned once and remembered; later scans only read new and changed files.
+- Without a connection only downloaded, cached and local tracks play. Home, Search and album and artist pages then show what is on the device (`js/device-library.js`). Playlists from the catalog don't open offline.
 
 ## Not on Android shell yet
 
